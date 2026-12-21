@@ -36,7 +36,5 @@ def stats():
         "down_count": sum(1 for p in pcts if p < 0),
         "avg_change_pct": round(sum(pcts) / len(pcts), 2),
     }
-
-print()
-
-1521515
+fxzcxc
+cxzczx

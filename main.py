@@ -19,7 +19,7 @@ def list_stocks(industry: str = None):
     return stocks
 
 
-@app.get("/api/stocks/{symbol}")
+@app.get("/api/stocks/{symbol}")    
 def get_stock(symbol: str):
     for s in stocks:
         if s["symbol"] == symbol:

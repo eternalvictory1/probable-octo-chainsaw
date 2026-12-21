@@ -55,7 +55,7 @@
 
 | 模块 | 主要技术 / 工具 |
 | :--- | :--- |
-| **后端服务** | Python 3.10+、FastAPI、Uvicorn、Pydantic |
+| **后端服务** | Python 3.10 以上、FastAPI、Uvicorn、Pydantic、SQLAlchemy |
 | **前端页面** | HTML5、CSS3、JavaScript（`fetch` 前后端分离联调） |
 | **数据采集与处理** | Requests、BeautifulSoup4、AKShare（/ BaoStock）、Pandas、NumPy |
 | **数据存储** | MySQL 8.0、PyMySQL、Navicat |
@@ -94,7 +94,7 @@
 
 ### 1. 环境准备
 
-- 安装 **Python 3.10+**（建议 3.13）及 **MySQL 8.0**
+- 安装 **Python 3.10 以上**及 **MySQL 8.0**
 - 克隆本仓库并进入项目目录：
 
 ```bash
@@ -110,7 +110,7 @@ python -m venv .venv
 .venv\Scripts\activate
 
 # 安装依赖
-pip install pandas numpy scikit-learn jieba fastapi uvicorn requests beautifulsoup4 pymysql akshare
+pip install pandas numpy scikit-learn jieba fastapi uvicorn requests beautifulsoup4 sqlalchemy pymysql akshare python-dotenv openai
 # 或使用依赖清单安装
 # pip install -r requirements.txt
 ```

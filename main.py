@@ -37,4 +37,4 @@ def stats():
         "avg_change_pct": round(sum(pcts) / len(pcts), 2),
     }
 
-print(sdasdasd)
+print()

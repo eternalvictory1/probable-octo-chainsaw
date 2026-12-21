@@ -39,4 +39,4 @@ def stats():
 
 
 
-dsadsadasdasdsad
+print(cc)

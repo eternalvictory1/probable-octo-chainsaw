@@ -1,23 +1,32 @@
 # 📈 股票分析系统（Stock Analysis System）
 
 > 集美大学诚毅学院 2026–2027 学年数据科学与应用综合实训项目  
-> 实训周期：`2026.12.21 — 2027.01.15`（共 19 个工作日）
+> **小组名称**：老实挣钱很枯燥吧 ｜ **实训周期**：`2026.12.21 — 2027.01.15`（共 19 个工作日）
 
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql&logoColor=white)
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-ML-F7931E?logo=scikitlearn&logoColor=white)
 
+<p align="center">
+  <img src="./assets/kurumi-meme.jpg" alt="老实赚钱，很枯燥吧 - 福贺久留美" width="480" />
+  <br />
+  <sub><em>“老实赚钱，很枯燥吧” —— 出自《FX战士久留美》｜数据驱动，理性复盘，切忌上头 📈</em></sub>
+</p>
+
 ## 一、项目简介
 
 本项目以**股票分析系统**为实践主线，围绕「**前后端交互 → 数据采集 → 清洗入库 → 机器学习 → Agent 应用**」完整技术链条，构建集行情查询、技术指标可视化、新闻情绪分析、趋势预测与智能复盘问答于一体的数据分析应用。
 
 - **所属院校**：集美大学诚毅学院
+- **小组名称**：老实挣钱很枯燥吧
 - **选题方向**：股票 —— 基于日线行情与财经新闻的个股分析
 
 ---
 
 ## 二、组员与分工
+
+> **组名**：老实挣钱很枯燥吧
 
 | 姓名 | 学号 | 角色 | 负责部分 | 关键产出 |
 | :--- | :--- | :--- | :--- | :--- |

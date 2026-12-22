@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<!--头部区域，内容不会直接显示在页面上，放配置、资源引用。-->
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>股票分析系统</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header>
+    <h1>股票分析系统</h1>
+    <p class="tip">教学用模拟数据，不是真实行情</p>
+  </header>
+
+  <main>
+    <!--`<section>` 语义分区，用来放一块独立功能：统计卡片，`id="stats"`：JS 会在这里渲染统计信息（总股票数、平均涨跌幅等，对应你的 `/api/stats`）。初始文字：`统计加载中…`。-->
+    <!-- 统计卡片 -->
+    <section class="stats" id="stats">统计加载中…</section>
+
+    <!-- 筛选条件 -->
+    <section class="filter">
+      <input id="filter-keyword" placeholder="搜索名称或代码">
+      <select id="filter-industry">
+        <option value="">全部行业</option>
+        <option value="信息技术">信息技术</option>
+        <option value="新能源">新能源</option>
+        <option value="医药生物">医药生物</option>
+        <option value="消费">消费</option>
+        <option value="金融">金融</option>
+        <option value="白酒">白酒</option>
+      </select>
+      <button id="btn-search">查询</button>
+    </section>
+
+    <!-- 股票列表 -->
+    <table>
+      <thead>
+        <tr>
+          <th>代码</th>
+          <th>名称</th>
+          <th>行业</th>
+          <th>最新价</th>
+          <th>涨跌幅</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="stock-list">
+        <tr><td colspan="6">加载中…</td></tr>
+      </tbody>
+    </table>
+  </main>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

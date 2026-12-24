@@ -1,58 +1,119 @@
-"""把采集到的日线行情（CSV）写入数据库，供第二天的接口和页面使用
+"""采集新浪前复权日线，按股票事务替换本地 MySQL 行情。"""
+import re
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-本文件放在第二天的项目目录里（与 database.py 同级），
-CSV 文件放在该目录的 data/ 文件夹下。
-"""
+import akshare as ak
 import pandas as pd
 from sqlalchemy import text
 
-from database import engine, init_db
+from database import INSERT_QUOTE_SQL, INSERT_STOCK_SQL, engine, init_db
 
-SYMBOL = "600519"                        # 写入数据库用的 6 位股票代码
-NAME, INDUSTRY = "贵州茅台", "白酒"       # 这个数据源不提供名称和行业，由我们自己填写
-CSV_PATH = "data/sh600519_daily.csv"     # fetch_stocks_akshare.py 保存的文件
+DATA_DIR = Path(__file__).resolve().parent / "data"
+STOCK_POOL = [
+    ("600519", "sh600519", "贵州茅台", "白酒"),
+    ("000858", "sz000858", "五粮液", "白酒"),
+    ("300750", "sz300750", "宁德时代", "新能源"),
+    ("002594", "sz002594", "比亚迪", "汽车"),
+    ("600036", "sh600036", "招商银行", "银行"),
+    ("601318", "sh601318", "中国平安", "保险"),
+    ("600276", "sh600276", "恒瑞医药", "医药生物"),
+    ("000063", "sz000063", "中兴通讯", "信息技术"),
+]
+PREFIX = {**dict.fromkeys("6", "sh"), **dict.fromkeys("03", "sz"),
+          **dict.fromkeys("849", "bj")}
+PRICES = ["open", "high", "low", "close"]
 
-init_db()      # 建表（表已存在时不会重复建）；表里没有数据时会写入第二天的模拟数据
 
-df = pd.read_csv(CSV_PATH)
+def clean_quotes(raw, symbol):
+    df = raw[["date", *PRICES, "volume"]].rename(columns={"date": "trade_date"})
+    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="raise").dt.strftime("%Y-%m-%d")
+    for column in [*PRICES, "volume"]:
+        df[column] = pd.to_numeric(df[column], errors="raise")
+    if df.isna().any().any() or not df["volume"].between(0, 2**63 - 1).all():
+        raise ValueError("日期、价格或成交量缺失或越界")
+    if (df["volume"] % 1 != 0).any():
+        raise ValueError("成交股数必须为整数")
+    df = df.drop_duplicates("trade_date", keep="last").sort_values("trade_date").tail(120).copy()
+    if len(df) < 90:
+        raise ValueError(f"仅有 {len(df)} 个交易日，保留原有行情")
+    for column in PRICES:
+        df[column] = df[column].map(lambda value: round(float(value), 2))
+        if not df[column].between(0.01, 99999999.99).all():
+            raise ValueError(f"{column} 价格异常")
+    df["volume"] = df["volume"].astype("int64")
+    df["change_pct"] = (df["close"].pct_change() * 100).round(2).fillna(0)
+    df["symbol"] = symbol
+    return df.to_dict("records")
 
-# 1) 换成自己数据库里的字段名（数据源的列名是英文）
-df = df.rename(columns={"date": "trade_date"})
 
-# 2) 数据源没有"涨跌幅"，自己算：涨跌幅 =（今收 - 昨收）/ 昨收 × 100
-df["change_pct"] = (df["close"].pct_change() * 100).round(2)
-df["change_pct"] = df["change_pct"].fillna(0)      # 第一天没有"昨收"，记为 0
+def save_quotes(symbol, name, industry, quotes):
+    last = quotes[-1]
+    snapshot = dict(symbol=symbol, name=name, industry=industry,
+                    close=last["close"], change_pct=last["change_pct"])
+    with engine.begin() as conn:
+        key = {"symbol": symbol}
+        conn.execute(text("DELETE FROM daily_quotes WHERE symbol = :symbol"), key)
+        conn.execute(text(INSERT_QUOTE_SQL), quotes)
+        exists = conn.execute(text("SELECT 1 FROM stocks WHERE symbol = :symbol"), key).scalar()
+        if exists:
+            conn.execute(text("""
+                UPDATE stocks SET name=:name, industry=:industry,
+                    close=:close, change_pct=:change_pct WHERE symbol=:symbol
+            """), snapshot)
+        else:
+            conn.execute(text(INSERT_STOCK_SQL), snapshot)
 
-# 3) 整理成与表字段一致的记录
-df["symbol"] = SYMBOL
-columns = ["symbol", "trade_date", "open", "high", "low", "close", "volume", "change_pct"]
-quotes = df[columns].to_dict("records")
-for q in quotes:
-    q["volume"] = int(q["volume"])
 
-last = quotes[-1]
-with engine.begin() as conn:
-    # 先删掉这只股票原有的行情，保证重复运行不会产生重复数据
-    conn.execute(text("DELETE FROM daily_quotes WHERE symbol = :symbol"), {"symbol": SYMBOL})
-    conn.execute(text("""
-        INSERT INTO daily_quotes (symbol, trade_date, open, high, low, close, volume, change_pct)
-        VALUES (:symbol, :trade_date, :open, :high, :low, :close, :volume, :change_pct)
-    """), quotes)
+def sync_stock(symbol, market_symbol, name, industry):
+    """同步单只股票。成功返回交易日数，失败返回 0。"""
+    temp_path = None
+    try:
+        if not re.fullmatch(r"[603849][0-9]{5}", symbol) or PREFIX[symbol[0]] + symbol != market_symbol:
+            raise ValueError("股票代码或市场前缀错误")
+        if not all(0 < len(value.strip()) and len(value) <= 20 for value in (name, industry)):
+            raise ValueError("名称、行业须为 1 至 20 个字符")
+        end = date.today()
+        start = end - timedelta(days=180)
+        raw = ak.stock_zh_a_hist_sina(
+            symbol=market_symbol, period="daily", start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"), adjust="qfq",
+        )
+        if raw is None or raw.empty:
+            raise ValueError("新浪返回空行情")
+        DATA_DIR.mkdir(exist_ok=True)
+        path = DATA_DIR / f"{market_symbol}_daily.csv"
+        # 先落盘再清洗，避免异常响应覆盖可用的 CSV。
+        with NamedTemporaryFile(dir=DATA_DIR, delete=False, suffix=".tmp") as temp:
+            temp_path = Path(temp.name)
+        raw.to_csv(temp_path, index=False, encoding="utf-8-sig")
+        quotes = clean_quotes(pd.read_csv(temp_path), symbol)
+        temp_path.replace(path)
+        save_quotes(symbol, name, industry, quotes)
+    except Exception as exc:
+        print(f"{market_symbol} 跳过：{type(exc).__name__} {str(exc)[:200]}", flush=True)
+        return 0
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+    print(f"{name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
+          f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元", flush=True)
+    return len(quotes)
 
-    # 股票基本信息：已存在就更新，不存在就新增
-    params = {"symbol": SYMBOL, "name": NAME, "industry": INDUSTRY,
-              "close": float(last["close"]), "change_pct": float(last["change_pct"])}
-    exists = conn.execute(text("SELECT COUNT(*) FROM stocks WHERE symbol = :symbol"),
-                          {"symbol": SYMBOL}).scalar()
-    if exists:
-        conn.execute(text("""
-            UPDATE stocks SET name = :name, industry = :industry, close = :close, change_pct = :change_pct
-            WHERE symbol = :symbol
-        """), params)
-    else:
-        conn.execute(text("""
-            INSERT INTO stocks (symbol, name, industry, close, change_pct)
-            VALUES (:symbol, :name, :industry, :close, :change_pct)
-        """), params)
 
-print(f"已写入 {len(quotes)} 个交易日的行情：{NAME}（{SYMBOL}），最新价 {last['close']}")
+def main():
+    init_db()
+    succeeded = 0
+    for index, stock in enumerate(STOCK_POOL):
+        if index:
+            time.sleep(2)
+        if sync_stock(*stock):
+            succeeded += 1
+    print(f"同步完成：{succeeded}/{len(STOCK_POOL)}")
+    return 0 if succeeded == len(STOCK_POOL) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

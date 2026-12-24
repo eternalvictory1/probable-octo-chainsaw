@@ -18,6 +18,7 @@ def main():
 
         # 1. 查询股票列表
         r_list = s.get(f"{BASE_URL}/api/stocks", params={"page": 1, "page_size": 10}, timeout=10)
+        list_items = r_list.json()["data"]["items"]
         print("1. GET 列表:", r_list.status_code, "total =", r_list.json()["data"]["total"])
         assert r_list.status_code == 200 and r_list.json()["code"] == 0
 
@@ -26,11 +27,13 @@ def main():
         print("2. GET 行业筛选:", r_ind.status_code, "total =", r_ind.json()["data"]["total"])
         assert r_ind.status_code == 200 and r_ind.json()["code"] == 0
 
-        # 3. 查询个股详情（含 MA5 / MA10）
-        r_detail = s.get(f"{BASE_URL}/api/stocks/100001", params={"days": 30}, timeout=10)
+        # 3. 查询个股详情（含 MA5 / MA10），优先取列表首只股票，避免硬编码旧模拟代码
+        detail_symbol = list_items[0]["symbol"] if list_items else "600519"
+        r_detail = s.get(f"{BASE_URL}/api/stocks/{detail_symbol}", params={"days": 30}, timeout=10)
+        assert r_detail.status_code == 200, f"查询个股 {detail_symbol} 失败: {r_detail.status_code} {r_detail.text}"
         detail_data = r_detail.json()["data"]
-        print("3. GET 详情:", r_detail.status_code, detail_data["stock"]["name"], "历史条数 =", len(detail_data["history"]))
-        assert r_detail.status_code == 200 and len(detail_data["history"]) > 0
+        print("3. GET 详情:", r_detail.status_code, detail_symbol, detail_data["stock"]["name"], "历史条数 =", len(detail_data["history"]))
+        assert len(detail_data["history"]) > 0
 
         # 4. 查询市场统计
         r_stats = s.get(f"{BASE_URL}/api/stats", timeout=10)

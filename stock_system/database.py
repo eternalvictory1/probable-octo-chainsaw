@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
     low DECIMAL(10, 2) NOT NULL,
     close DECIMAL(10, 2) NOT NULL,
     volume BIGINT NOT NULL,
-    change_pct DECIMAL(6, 2) NOT NULL
+    change_pct DECIMAL(6, 2) NOT NULL,
+    UNIQUE (symbol, trade_date)
 ) {TABLE_OPTIONS}
 """
 

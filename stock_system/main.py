@@ -11,10 +11,10 @@ from sqlalchemy import text
 from database import engine, init_db
 
 #`lifespan` 生命周期钩子：
-#- 服务刚启动：调用 `init_db()`，建 `stocks`、`daily_quotes` 表，插入模拟股票数据
+#- 服务刚启动：调用 `init_db()`，确保数据库及 `stocks`、`daily_quotes` 表已创建
 #- `yield`：这里之后服务正常运行，处理请求
 #- 如果有 `yield` 后面的代码，会在服务关闭时执行（这里没有）
-# 服务启动时初始化数据库（建表 + 模拟数据）
+# 服务启动时初始化数据库（建表）
 @asynccontextmanager
 async def lifespan(app):
     init_db()
@@ -251,5 +251,5 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
 
 
-#流程：启动服务 → `lifespan` 初始化数据库建表造模拟数据 → 访问 `http://127.0.0.1:8000` → 返回 `index.html` → `app.js` 调用 `/api/stats`、`/api/stocks` 渲染页面
+#流程：启动服务 → `lifespan` 初始化数据库建表 → 访问 `http://127.0.0.1:8000` → 返回 `index.html` → `app.js` 调用 `/api/stats`、`/api/stocks` 渲染页面
 # → 点详情跳转 `detail.html?symbol=xxx` → `detail.js` 请求 `/api/stocks/{symbol}` 拿到个股 + 历史行情、计算均线渲染表格。

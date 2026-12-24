@@ -54,7 +54,7 @@ with requests.Session() as s:
     print("PUT 404:", r7.status_code, r7.json())
 
     # 测试删除
-    r8 = s.delete(f"{base}/api/stocks/100007", timeout=10)
+    r8 = s.delete (f"{base}/api/stocks/100007", timeout=10)
     print("DELETE 删除:", r8.status_code, r8.json())
 
     # 测试重复删除

@@ -6,8 +6,9 @@ const days = pageParams.get("days") || 30;   // 可选：?days=10 表示只看�
 
 const box = document.getElementById("detail");
 
+// 成交量原始单位为股（1 手 = 100 股），换算为万手需除以 1000000
 function formatVolume(value) {
-  return (value / 10000).toFixed(2) + " 万手";
+  return (value / 1000000).toFixed(2) + " 万手";
 }
 
 async function loadDetail(stockCode) {

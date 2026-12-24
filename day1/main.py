@@ -1,5 +1,4 @@
 from fastapi import FastAPI
-
 app = FastAPI(title="股票分析系统接口", version="1.0.0")
 
 stocks = [
@@ -10,7 +9,6 @@ stocks = [
     {"symbol": "100005", "name": "麦禾食品", "industry": "消费", "close": 33.25, "change_pct": -0.84},
     {"symbol": "100006", "name": "恒信银行", "industry": "金融", "close": 11.60, "change_pct": 0.35},
 ]
-
 
 @app.get("/api/stocks")
 def list_stocks(industry: str = None):

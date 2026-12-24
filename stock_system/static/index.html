@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>股票分析系统 · 行情看板</title>
+  <script>
+    (function () {
+      var saved = localStorage.getItem("stock_theme");
+      if (saved === "dark" || saved === "light") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark">SA</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>股票分析系统</h1>
+            <span class="team-pill">老实挣钱很枯燥吧</span>
+          </div>
+          <p class="tip">日线行情 · 均线技术分析 · 智能复盘工作台</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a class="nav-link" href="/docs" target="_blank" rel="noopener">API 文档</a>
+        <button id="btn-theme" class="theme-btn" type="button" aria-label="切换明暗主题">暗夜看盘</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 市场统计卡片 -->
+    <section class="stats" id="stats">
+      <div class="card"><span class="card-label">市场概览</span><strong>加载中…</strong></div>
+    </section>
+
+    <!-- 筛选条件 -->
+    <section class="filter">
+      <input id="filter-keyword" placeholder="搜索股票名称或 6 位代码（按回车查询）">
+      <select id="filter-industry">
+        <option value="">全部行业</option>
+        <option value="信息技术">信息技术</option>
+        <option value="新能源">新能源</option>
+        <option value="医药生物">医药生物</option>
+        <option value="消费">消费</option>
+        <option value="金融">金融</option>
+        <option value="白酒">白酒</option>
+      </select>
+      <button id="btn-search" type="button">查询</button>
+    </section>
+
+    <!-- 股票列表卡片 -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>股票行情列表</h2>
+        <span class="panel-meta" id="sort-label">按涨跌幅从高到低排序（点击「涨跌幅」表头可切换）</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>代码</th>
+              <th>名称</th>
+              <th>行业</th>
+              <th class="num">最新价</th>
+              <th class="num sortable" id="sort-change-pct" title="点击切换涨跌幅升序/降序">
+                <span class="sort-trigger">涨跌幅 <span class="sort-arrow" id="sort-arrow">↓</span></span>
+              </th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="stock-list">
+            <tr><td colspan="6" class="empty">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>股票分析系统 · 集美大学诚毅学院数据科学与应用综合实训</span>
+      <span class="footer-disclaimer">数据声明：包含教学模拟及公开历史行情，仅供课程学习与研究，不构成任何投资建议</span>
+    </div>
+  </footer>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

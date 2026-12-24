@@ -1,0 +1,70 @@
+// 所有页面共用的请求工具、格式化函数与主题切换
+
+// 前后端在同一个地址时留空；如果页面跑在其他端口（如 Live Server 的 5500），改成 "http://127.0.0.1:8000"
+const API_BASE = "";
+
+// 统一的请求函数：拼接参数 → 发请求 → 检查状态 → 解析 JSON → 检查业务码
+async function request(path, params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const url = query ? `${API_BASE}${path}?${query}` : `${API_BASE}${path}`;
+
+  const res = await fetch(url);
+
+  // HTTP 状态码不是 2xx 时，fetch 不会报错，需要自己检查 res.ok
+  if (!res.ok) {
+    throw new Error(`请求失败：HTTP ${res.status}`);
+  }
+
+  const body = await res.json();
+
+  // 后端统一格式：code 为 0 才是业务成功
+  if (body.code !== 0) {
+    throw new Error(body.message || "业务处理失败");
+  }
+
+  return body.data;
+}
+
+// 把特殊字符转义，防止页面把用户输入当成 HTML 执行（防 XSS）
+function escapeHtml(value) {
+  const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return String(value).replace(/[&<>"']/g, (ch) => map[ch]);
+}
+
+// 涨跌幅显示：正数前面加 "+"，并保留两位小数
+function formatPct(value) {
+  const num = Number(value);
+  const text = num.toFixed(2);
+  return num >= 0 ? `+${text}%` : `${text}%`;
+}
+
+// 涨跌幅样式：涨红跌绿（国内行情软件的习惯）
+function pctClass(value) {
+  const num = Number(value);
+  if (num > 0) return "up";
+  if (num < 0) return "down";
+  return "flat";
+}
+
+// 明暗主题切换（默认浅色，使用 localStorage 跨页面记住用户选择）
+function initThemeToggle() {
+  const btn = document.getElementById("btn-theme");
+  if (!btn) return;
+
+  function syncButton(theme) {
+    btn.textContent = theme === "dark" ? "☀️ 浅色模式" : "🌙 暗夜看盘";
+  }
+
+  const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", current);
+  syncButton(current);
+
+  btn.addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("stock_theme", next);
+    syncButton(next);
+  });
+}
+
+initThemeToggle();

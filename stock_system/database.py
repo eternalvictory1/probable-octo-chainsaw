@@ -1,8 +1,10 @@
 import os
 import random
+import re
 from datetime import date, timedelta
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 try:
     from dotenv import load_dotenv
@@ -103,8 +105,32 @@ def make_quotes():
     return quotes
 
 
+def ensure_database_exists():
+    """如果连接的是 MySQL 且目标数据库不存在，则自动新建该数据库"""
+    if not IS_MYSQL:
+        return
+    url = make_url(DB_URL)
+    db_name = url.database
+    if not db_name:
+        return
+    if not re.fullmatch(r"[A-Za-z0-9_]+", db_name):
+        raise ValueError(f"非法的数据库名称：{db_name}")
+
+    # 去掉连接串里的数据库名，先连到 MySQL 服务本身再建库（SQLAlchemy 中 set(database="") 才会清空库名）
+    server_url = url.set(database="")
+    server_engine = create_engine(server_url, pool_pre_ping=True)
+    try:
+        with server_engine.begin() as conn:
+            conn.execute(
+                text(f"CREATE DATABASE IF NOT EXISTS `{db_name}` DEFAULT CHARSET utf8mb4")
+            )
+    finally:
+        server_engine.dispose()
+
+
 def init_db():
-    """建表；表里没有数据时插入模拟数据"""
+    """自动确保数据库和表存在；表里没有数据时插入模拟数据"""
+    ensure_database_exists()
     with engine.begin() as conn:
         #1.执行建表 SQL
         #这是 SQLAlchemy 原生执行 DDL（建表语句）的写法，告诉 SQLAlchemy，里面是一段原生 SQL 字符串，不要当成 ORM 表达式解析，执行建表

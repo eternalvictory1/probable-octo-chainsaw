@@ -60,10 +60,15 @@ function initThemeToggle() {
   syncButton(current);
 
   btn.addEventListener("click", () => {
-    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
+    const root = document.documentElement;
+    const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    root.classList.add("theme-switching");
+    root.setAttribute("data-theme", next);
     localStorage.setItem("stock_theme", next);
     syncButton(next);
+    // 强制重排确保新主题颜色立即生效，再恢复平时的 hover 过渡效果
+    void root.offsetWidth;
+    root.classList.remove("theme-switching");
   });
 }
 

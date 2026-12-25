@@ -1,5 +1,6 @@
-"""采集新浪前复权日线，按股票事务替换本地 MySQL 行情。"""
+"""采集新浪前复权日线，按股票事务替换本地 MySQL 行情（支持断网回退本地 CSV）。"""
 import re
+import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -67,8 +68,33 @@ def save_quotes(symbol, name, industry, quotes):
             conn.execute(text(INSERT_STOCK_SQL), snapshot)
 
 
+def import_local_csv(symbol, market_symbol, name, industry):
+    """直接从 data/ 目录已保存的本地 CSV 清洗并入库（不联网）。成功返回交易日数，失败返回 0。"""
+    path = DATA_DIR / f"{market_symbol}_daily.csv"
+    if not path.exists():
+        return 0
+    try:
+        quotes = clean_quotes(pd.read_csv(path), symbol)
+        save_quotes(symbol, name, industry, quotes)
+    except Exception as exc:
+        print(f"{market_symbol} 本地 CSV 导入失败：{type(exc).__name__} {str(exc)[:200]}", flush=True)
+        return 0
+    print(f"[本地CSV] {name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
+          f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元", flush=True)
+    return len(quotes)
+
+
+def seed_from_local_csvs():
+    """批量从本地 data/*.csv 离线导入 STOCK_POOL（供空库启动或离线模式使用）。"""
+    succeeded = 0
+    for stock in STOCK_POOL:
+        if import_local_csv(*stock):
+            succeeded += 1
+    return succeeded
+
+
 def sync_stock(symbol, market_symbol, name, industry):
-    """同步单只股票。成功返回交易日数，失败返回 0。"""
+    """同步单只股票：优先在线拉取新浪行情并更新 CSV，失败时自动回退本地 CSV。成功返回交易日数，失败返回 0。"""
     temp_path = None
     try:
         if not re.fullmatch(r"[603849][0-9]{5}", symbol) or PREFIX[symbol[0]] + symbol != market_symbol:
@@ -93,7 +119,11 @@ def sync_stock(symbol, market_symbol, name, industry):
         temp_path.replace(path)
         save_quotes(symbol, name, industry, quotes)
     except Exception as exc:
-        print(f"{market_symbol} 跳过：{type(exc).__name__} {str(exc)[:200]}", flush=True)
+        print(f"{market_symbol} 在线拉取失败（{type(exc).__name__}：{str(exc)[:120]}），尝试回退本地 CSV…", flush=True)
+        fallback_count = import_local_csv(symbol, market_symbol, name, industry)
+        if fallback_count:
+            return fallback_count
+        print(f"{market_symbol} 跳过：无可用本地 CSV", flush=True)
         return 0
     finally:
         if temp_path is not None:
@@ -105,6 +135,12 @@ def sync_stock(symbol, market_symbol, name, industry):
 
 def main():
     init_db()
+    offline = "--offline" in sys.argv[1:]
+    if offline:
+        succeeded = seed_from_local_csvs()
+        print(f"离线导入完成：{succeeded}/{len(STOCK_POOL)}")
+        return 0 if succeeded == len(STOCK_POOL) else 1
+
     succeeded = 0
     for index, stock in enumerate(STOCK_POOL):
         if index:

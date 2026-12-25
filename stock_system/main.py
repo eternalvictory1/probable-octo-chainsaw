@@ -9,15 +9,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from database import engine, init_db
+from import_quotes import seed_from_local_csvs
 
-#`lifespan` 生命周期钩子：
-#- 服务刚启动：调用 `init_db()`，确保数据库及 `stocks`、`daily_quotes` 表已创建
-#- `yield`：这里之后服务正常运行，处理请求
-#- 如果有 `yield` 后面的代码，会在服务关闭时执行（这里没有）
-# 服务启动时初始化数据库（建表）
+# `lifespan` 生命周期钩子：
+# - 服务刚启动：调用 `init_db()`，确保数据库及 `stocks`、`daily_quotes` 表已创建；
+#   如果表为空，则自动从本地 `data/*.csv` 离线导入真实行情（不联网，防限流）
+# - `yield`：这里之后服务正常运行，处理请求
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    with engine.connect() as conn:
+        count = conn.execute(text("SELECT COUNT(*) FROM stocks")).scalar()
+    if count == 0:
+        seed_from_local_csvs()
     yield
 
 

@@ -21,7 +21,7 @@ stock_list_df = pd.DataFrame(
     [(symbol[-6:], name, industry) for symbol, name, industry in STOCKS],
     columns=["symbol", "name", "industry"],
 )
-stock_list_df.to_csv("data/raw/stock_list_raw.csv", index=False, encoding="utf-8-sig")
+stock_list_df.to_csv("data/raw/stock_list_raw.csv", index=False, encoding="utf-8")
 print(f"股票名单（{len(stock_list_df)} 只）已保存到 data/raw/stock_list_raw.csv")
 
 for symbol, name, industry in STOCKS:
@@ -33,6 +33,6 @@ for symbol, name, industry in STOCKS:
         adjust="",
     )
     path = f"data/raw/quotes_{symbol}_daily.csv"
-    df.to_csv(path, index=False, encoding="utf-8-sig")
+    df.to_csv(path, index=False, encoding="utf-8")
     print(f"{name}（{symbol}）：{len(df)}个交易日，已保存到{path}")
     time.sleep(1)  # 两次请求之间间隔 1 秒，不要连续快速请求

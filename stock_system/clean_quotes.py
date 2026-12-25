@@ -62,6 +62,6 @@ print("填充后的空值：\n", df.isna().sum())
 df["volume"] = df["volume"].round().astype("int64")
 
 os.makedirs("data/clean", exist_ok=True)
-df.to_csv("data/clean/quotes_basic.csv", index=False, encoding="utf-8-sig")
+df.to_csv("data/clean/quotes_basic.csv", index=False, encoding="utf-8")
 print(f"\n已保存 data/clean/quotes_basic.csv：{len(df)} 行")
 print(df.tail(3))

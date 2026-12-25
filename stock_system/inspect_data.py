@@ -18,5 +18,5 @@ print("成交量一列的类型：", df["volume"].dtype, "，无法直接求和"
 print("\n===== 7. 日期格式 =====")
 print(df["date"].head(6).tolist())
 print("\n===== 8. 股票名单 =====")
-names = pd.read_csv("data/raw/stock_list_raw.csv", encoding="utf-8-sig", dtype=str)
+names = pd.read_csv("data/raw/stock_list_raw.csv", encoding="utf-8", dtype=str)
 print(names)

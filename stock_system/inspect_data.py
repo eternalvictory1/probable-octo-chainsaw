@@ -1,0 +1,22 @@
+import pandas as pd
+pd.set_option("display.width", 200)        # 表格太窄时会被折成两行，这里放宽显示宽度
+pd.set_option("display.max_columns", 20)   # 最多显示 20 列
+df=pd.read_csv("data/raw/quotes_sh600036_daily.csv")
+print("===== 1. 规模 =====")
+print("行数、列数：", df.shape)
+print("\n===== 2. 前几行长什么样 =====")
+print(df.head(8))
+print("\n===== 3. 每列的类型和非空值数量 =====")
+df.info()
+print("\n===== 4. 缺失值：每列有几个空值 =====")
+print(df.isna().sum())
+print("\n===== 5. 重复行 =====")
+print("完全相同的行：", df.duplicated().sum())
+print("\n===== 6. 数值列的分布（看最大值、最小值是否合理）=====")
+print(df[["open", "high", "low", "close"]].describe().round(2))
+print("成交量一列的类型：", df["volume"].dtype, "，无法直接求和")
+print("\n===== 7. 日期格式 =====")
+print(df["date"].head(6).tolist())
+print("\n===== 8. 股票名单 =====")
+names = pd.read_csv("data/raw/stock_list_raw.csv", encoding="utf-8-sig", dtype=str)
+print(names)

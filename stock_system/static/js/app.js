@@ -93,3 +93,90 @@ loadStocks().catch((err) => {
   document.getElementById("stock-list").innerHTML =
     `<tr><td colspan="6" class="error">列表加载失败：${escapeHtml(err.message)}</td></tr>`;
 });
+
+// ==================== 「更新数据」按钮（全库行情刷新） ====================
+
+let refreshBusy = false; // 请求进行中，防止重复提交
+
+function setRefreshInfo(text) {
+  const info = document.getElementById("refresh-info");
+  if (info) info.textContent = text;
+}
+
+function setRefreshButton(text, disabled) {
+  const btn = document.getElementById("btn-refresh");
+  if (!btn) return;
+  btn.textContent = text;
+  btn.disabled = disabled;
+}
+
+// 把刷新状态拼成一句页面提示：先告诉用户当前数据更新到哪一天（库里最新交易日），
+// 再说今天有没有点过「更新数据」——打开页面就能看到，不需要先点按钮
+function refreshDataText(status) {
+  return status.data_latest_date
+    ? `当前数据截至 ${status.data_latest_date}`
+    : "暂无行情数据";
+}
+
+function refreshStatusText(status) {
+  const dataText = refreshDataText(status);
+  if (status.last_updated_today) return `${dataText} · 上次更新：${status.last_updated_at}`;
+  if (status.last) return `${dataText} · 上次更新：${status.last.refreshed_at}`;
+  return `${dataText} · 今日尚未更新数据`;
+}
+
+// 拉取刷新状态（上次更新时间、当前数据日期、今天是否已更新），据此设置按钮；
+// notice 用来在刷新完成后保留下方提示文字，而不是被状态文字覆盖
+async function loadRefreshStatus(notice) {
+  if (refreshBusy) {
+    setRefreshButton("更新中…", true);
+    if (notice) setRefreshInfo(notice);
+    return;
+  }
+  try {
+    const status = await request("/api/stocks/refresh/status");
+    if (status.running) {
+      setRefreshButton("更新中…", true);
+      setRefreshInfo(notice || `${refreshDataText(status)} · 正在更新中，请稍候…`);
+    } else if (status.last_updated_today) {
+      // 今天已经全部成功更新过一次，按组长要求“一天一次”，按钮置灰
+      setRefreshButton("今日已更新", true);
+      setRefreshInfo(notice || refreshStatusText(status));
+    } else {
+      setRefreshButton("更新数据", false);
+      setRefreshInfo(notice || refreshStatusText(status));
+    }
+  } catch (err) {
+    setRefreshButton("更新数据", false);
+    setRefreshInfo(notice || `更新状态加载失败：${err.message}`);
+  }
+}
+
+// 点击「更新数据」：后端逐只股票拉最新日线（间隔 2 秒，8 只约需 20~30 秒），
+// 完成后重新加载统计卡片和股票列表，让新收盘价、涨跌幅显示出来
+async function handleRefreshClick() {
+  if (refreshBusy) return;
+  refreshBusy = true;
+  setRefreshButton("更新中…", true);
+  setRefreshInfo("正在逐只拉取最新日线（约 20~30 秒），请勿关闭页面…");
+
+  let notice;
+  try {
+    const data = await request("/api/stocks/refresh", {}, { method: "POST" });
+    const failures = (data.results || [])
+      .filter((item) => !item.ok)
+      .map((item) => `${item.symbol} ${item.name || ""}：${item.error}`);
+    notice = `更新完成：成功 ${data.success} 只，失败 ${data.failed} 只` +
+      (data.latest_date ? `，数据截至 ${data.latest_date}` : "");
+    if (failures.length) notice += `（${failures.join("；")}）`;
+    await Promise.all([loadStats(), loadStocks()]);
+  } catch (err) {
+    notice = `更新失败：${err.message}`;
+  } finally {
+    refreshBusy = false;
+  }
+  await loadRefreshStatus(notice);
+}
+
+document.getElementById("btn-refresh").addEventListener("click", handleRefreshClick);
+loadRefreshStatus();

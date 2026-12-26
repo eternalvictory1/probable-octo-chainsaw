@@ -159,6 +159,8 @@ header .tip {
 .header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -197,6 +199,37 @@ header .tip {
 .theme-btn:hover {
   background: rgba(255, 255, 255, 0.18);
   transform: translateY(-1px);
+}
+
+/* 顶部「更新数据」按钮与上次更新状态文字 */
+.refresh-info {
+  max-width: 340px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #cbd5e1;
+  text-align: right;
+}
+
+.refresh-btn {
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #2563eb;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+  transform: translateY(-1px);
+}
+
+.refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* ==================== 主内容容器 ==================== */

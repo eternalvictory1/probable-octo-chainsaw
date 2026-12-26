@@ -28,6 +28,13 @@ PREFIX = {**dict.fromkeys("6", "sh"), **dict.fromkeys("03", "sz"),
 PRICES = ["open", "high", "low", "close"]
 
 
+def market_symbol_for(symbol):
+    """把 6 位 A 股代码补成新浪市场代码（6→sh、0/3→sz、8/4/9→bj）；不支持的代码抛 ValueError。"""
+    if not re.fullmatch(r"[603849][0-9]{5}", symbol or ""):
+        raise ValueError("股票代码必须是 6 位 A 股代码")
+    return PREFIX[symbol[0]] + symbol
+
+
 def clean_quotes(raw, symbol):
     df = raw[["date", *PRICES, "volume"]].rename(columns={"date": "trade_date"})
     df["trade_date"] = pd.to_datetime(df["trade_date"], errors="raise").dt.strftime("%Y-%m-%d")
@@ -93,8 +100,13 @@ def seed_from_local_csvs():
     return succeeded
 
 
-def sync_stock(symbol, market_symbol, name, industry):
-    """同步单只股票：优先在线拉取新浪行情并更新 CSV，失败时自动回退本地 CSV。成功返回交易日数，失败返回 0。"""
+def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise_errors=False):
+    """同步单只股票：在线拉取新浪行情→清洗→写 CSV 并入库。成功返回交易日数，失败返回 0。
+
+    默认行为（命令行导入）：联网失败时自动回退本地 CSV，保证离线也能用。
+    接口场景（如首页「更新数据」按钮）可传 allow_fallback=False 关闭回退，
+    并配合 raise_errors=True 让调用方拿到具体失败原因，避免把旧 CSV 当成功。
+    """
     temp_path = None
     try:
         if not re.fullmatch(r"[603849][0-9]{5}", symbol) or PREFIX[symbol[0]] + symbol != market_symbol:
@@ -119,7 +131,12 @@ def sync_stock(symbol, market_symbol, name, industry):
         temp_path.replace(path)
         save_quotes(symbol, name, industry, quotes)
     except Exception as exc:
+        if raise_errors:
+            raise
         print(f"{market_symbol} 在线拉取失败（{type(exc).__name__}：{str(exc)[:120]}），尝试回退本地 CSV…", flush=True)
+        if not allow_fallback:
+            print(f"{market_symbol} 跳过：已关闭本地 CSV 回退", flush=True)
+            return 0
         fallback_count = import_local_csv(symbol, market_symbol, name, industry)
         if fallback_count:
             return fallback_count

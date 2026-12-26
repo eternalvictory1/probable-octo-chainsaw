@@ -49,6 +49,18 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
 ) {TABLE_OPTIONS}
 """
 
+# 表 3：全库行情更新记录（首页「更新数据」按钮使用：记录每次刷新结果，用于“每天一次”限制）
+CREATE_REFRESH_LOG_SQL = f"""
+CREATE TABLE IF NOT EXISTS refresh_log (
+    id INTEGER PRIMARY KEY {AUTO_INCREMENT},
+    refreshed_at DATETIME NOT NULL,
+    total INTEGER NOT NULL,
+    success INTEGER NOT NULL,
+    failed INTEGER NOT NULL,
+    detail VARCHAR(2000) NOT NULL
+) {TABLE_OPTIONS}
+"""
+
 INSERT_STOCK_SQL = """
 INSERT INTO stocks (symbol, name, industry, close, change_pct)
 VALUES (:symbol, :name, :industry, :close, :change_pct)
@@ -92,6 +104,7 @@ def init_db():
         #这是 SQLAlchemy 原生执行 DDL（建表语句）的写法，告诉 SQLAlchemy，里面是一段原生 SQL 字符串，不要当成 ORM 表达式解析，执行建表
         conn.execute(text(CREATE_STOCKS_SQL))
         conn.execute(text(CREATE_QUOTES_SQL))
+        conn.execute(text(CREATE_REFRESH_LOG_SQL))
 
 
 if __name__ == "__main__":

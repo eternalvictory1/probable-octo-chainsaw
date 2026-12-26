@@ -1,6 +1,10 @@
 from contextlib import asynccontextmanager
+from datetime import date, datetime
 from decimal import Decimal
+import json
 import os
+import threading
+import time
 
 from fastapi import FastAPI, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from database import engine, init_db
-from import_quotes import seed_from_local_csvs
+from import_quotes import market_symbol_for, seed_from_local_csvs, sync_stock
 
 # `lifespan` 生命周期钩子：
 # - 服务刚启动：调用 `init_db()`，确保数据库及 `stocks`、`daily_quotes` 表已创建；
@@ -110,6 +114,153 @@ def list_stocks(
         "page_size": page_size,
         "items": [row_to_dict(r) for r in rows],
     })
+
+
+# ==================== 全库行情更新（首页「更新数据」按钮） ====================
+REFRESH_SLEEP_SECONDS = 2          # 两次新浪请求之间的间隔，防止触发限流
+_refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间只允许一个刷新任务，防止连点并发
+
+
+def _format_dt(value, fmt="%Y-%m-%d %H:%M:%S"):
+    """把数据库里取出的时间统一转成字符串（MySQL 返回 datetime，SQLite 可能是字符串）"""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    return value.strftime(fmt)
+
+
+def _today_success_record(conn):
+    """查询今天是否已经有一次“全部成功”的刷新记录；有就返回这条记录（用于“一天一次”限制）"""
+    sql = """
+        SELECT refreshed_at, total, success, failed
+        FROM refresh_log
+        WHERE DATE(refreshed_at) = :today
+        ORDER BY id DESC
+    """
+    rows = conn.execute(text(sql), {"today": date.today().isoformat()}).fetchall()
+    return next((r for r in rows if r.total > 0 and r.failed == 0), None)
+
+
+def _refresh_error_text(exc):
+    """把单只股票刷新时的异常转成前端能看懂的一句话"""
+    if isinstance(exc, OSError):   # 网络异常（requests 的异常也继承自 OSError）
+        return "网络请求失败，可能被行情源限流或网络不可用"
+    if isinstance(exc, (KeyError, IndexError)):
+        return "行情源返回的数据格式异常"
+    message = str(exc).strip()
+    return message[:120] if message else type(exc).__name__
+
+
+'''`GET /api/stocks/refresh/status`：首页「更新数据」按钮的状态，对应 `app.js` 的 `loadRefreshStatus`。
+
+- `last`：最近一次刷新记录（时间、总数、成功数、失败数），从未刷新过为 `null`
+- `last_updated_today` / `last_updated_at`：今天是否已全部成功更新过、以及那次成功的时间
+- `data_latest_date`：当前数据库里最新行情的交易日（`daily_quotes` 的 `MAX(trade_date)`），
+  让用户一打开页面就知道“当前数据更新到什么时候”，与有没有点过按钮无关
+- `running`：当前是否有刷新任务在跑；`can_refresh`：现在能不能点（今天没成功过且不在更新中）'''
+@app.get("/api/stocks/refresh/status")
+def refresh_status():
+    with engine.connect() as conn:
+        last = conn.execute(text("""
+            SELECT refreshed_at, total, success, failed
+            FROM refresh_log ORDER BY id DESC LIMIT 1
+        """)).fetchone()
+        done = _today_success_record(conn)
+        latest_trade_date = conn.execute(text("SELECT MAX(trade_date) FROM daily_quotes")).scalar()
+
+    running = _refresh_lock.locked()
+    last_data = None
+    if last is not None:
+        last_data = {
+            "refreshed_at": _format_dt(last.refreshed_at),
+            "total": last.total,
+            "success": last.success,
+            "failed": last.failed,
+        }
+    return ok({
+        "last": last_data,
+        "last_updated_today": done is not None,
+        "last_updated_at": _format_dt(done.refreshed_at) if done is not None else None,
+        "data_latest_date": str(latest_trade_date)[:10] if latest_trade_date is not None else None,
+        "running": running,
+        "can_refresh": done is None and not running,
+    })
+
+
+'''`POST /api/stocks/refresh`：把数据库里已有的所有股票更新到最新日线，首页「更新数据」按钮调用。
+
+- 目标股票来自 `stocks` 表（不是写死的 `STOCK_POOL`），以后新收录的股票也会一起更新
+- 逐只调用 `sync_stock(..., allow_fallback=False, raise_errors=True)`：只用在线最新行情，失败如实报失败，
+  不会把旧 CSV 回退当成功；每只之间间隔 2 秒，单只失败不中断整批
+- 防连点：进程内互斥锁（正在更新时返回 409）；“一天一次”：今天已有全部成功的记录时拒绝并返回 429，
+  接口调试 / 验收演示可传 `force=true` 强制重跑
+- 每次结果写入 `refresh_log`，返回汇总和每只股票的明细'''
+@app.post("/api/stocks/refresh")
+def refresh_all_stocks(
+    force: bool = Query(False, description="忽略“今天已更新过”的限制强制重跑（仅接口调试 / 验收演示用）"),
+):
+    if not _refresh_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="正在更新中，请勿重复点击")
+
+    try:
+        with engine.connect() as conn:
+            done = _today_success_record(conn)
+            rows = conn.execute(text("SELECT symbol, name, industry FROM stocks ORDER BY symbol")).fetchall()
+
+        if not force and done is not None:
+            at = _format_dt(done.refreshed_at, "%H:%M")
+            raise HTTPException(status_code=429, detail=f"今日已更新过（{at}），请勿重复点击，明天再试")
+        if not rows:
+            raise HTTPException(status_code=404, detail="数据库里暂无股票，无法更新")
+
+        results = []
+        for index, row in enumerate(rows):
+            if index:
+                time.sleep(REFRESH_SLEEP_SECONDS)
+            try:
+                market_symbol = market_symbol_for(row.symbol)
+                count = sync_stock(row.symbol, market_symbol, row.name, row.industry,
+                                   allow_fallback=False, raise_errors=True)
+                if not count:
+                    raise ValueError("未获取到有效行情")
+                results.append({"symbol": row.symbol, "name": row.name, "ok": True, "days": count})
+            except Exception as exc:   # 单只股票失败只记录原因，不影响后面的股票
+                results.append({"symbol": row.symbol, "name": row.name, "ok": False,
+                                "error": _refresh_error_text(exc)})
+
+        success = sum(1 for item in results if item["ok"])
+        failed = len(results) - success
+        refreshed_at = datetime.now()
+        with engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO refresh_log (refreshed_at, total, success, failed, detail)
+                VALUES (:refreshed_at, :total, :success, :failed, :detail)
+            """), {
+                "refreshed_at": refreshed_at,
+                "total": len(results),
+                "success": success,
+                "failed": failed,
+                "detail": json.dumps(results, ensure_ascii=False)[:2000],
+            })
+        with engine.connect() as conn:
+            latest_date = conn.execute(text("SELECT MAX(trade_date) FROM daily_quotes")).scalar()
+    finally:
+        _refresh_lock.release()
+
+    latest_date_text = str(latest_date)[:10] if latest_date is not None else None
+    return ok({
+        "total": len(results),
+        "success": success,
+        "failed": failed,
+        "results": results,
+        "latest_date": latest_date_text,
+        "refreshed_at": refreshed_at.strftime("%Y-%m-%d %H:%M:%S"),
+    }, message=f"更新完成：成功 {success} 只，失败 {failed} 只")
+
 
 '''`GET /api/stocks/{symbol}`：个股详情 + 历史行情，对应 `detail.js`。
 

@@ -4,15 +4,30 @@
 const API_BASE = "";
 
 // 统一的请求函数：拼接参数 → 发请求 → 检查状态 → 解析 JSON → 检查业务码
-async function request(path, params = {}) {
+// options 可选：{ method: "POST" } 或 { method: "POST", body: {...} }
+async function request(path, params = {}, options = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}${path}?${query}` : `${API_BASE}${path}`;
 
-  const res = await fetch(url);
+  const init = { method: options.method || "GET" };
+  if (options.body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(options.body);
+  }
+
+  const res = await fetch(url, init);
 
   // HTTP 状态码不是 2xx 时，fetch 不会报错，需要自己检查 res.ok
   if (!res.ok) {
-    throw new Error(`请求失败：HTTP ${res.status}`);
+    // 后端错误统一返回 {"detail": "..."}，优先把这句话原样显示给用户
+    let message = `请求失败：HTTP ${res.status}`;
+    try {
+      const errorBody = await res.json();
+      if (typeof errorBody.detail === "string" && errorBody.detail) message = errorBody.detail;
+    } catch (_) {
+      // 响应不是 JSON 时保留默认提示
+    }
+    throw new Error(message);
   }
 
   const body = await res.json();

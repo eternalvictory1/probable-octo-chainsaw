@@ -3,7 +3,7 @@
 // 前后端在同一个地址时留空；如果页面跑在其他端口（如 Live Server 的 5500），改成 "http://127.0.0.1:8000"
 const API_BASE = "";
 
-// 首页读取遇到临时断连或服务端 5xx 故障时短暂退避重试，写请求绝不重放
+// 仅对 GET 请求在临时断连或服务端 5xx 时短暂退避重试，写请求绝不重放
 async function fetchWithRetry(url, init, retry) {
   const delays = retry && init.method === "GET" ? [300, 800, 1600] : [];
   for (let attempt = 0; ; attempt++) {
@@ -22,18 +22,20 @@ async function fetchWithRetry(url, init, retry) {
 }
 
 // 统一的请求函数：拼接参数 → 发请求 → 检查状态 → 解析 JSON → 检查业务码
-// options 可选：{ method: "POST", body: {...}, retry: true }
+// options 可选：{ method: "POST", body: {...}, retry: false }（GET 默认开启短暂重试）
 async function request(path, params = {}, options = {}) {
   const query = new URLSearchParams(params).toString();
   const url = query ? `${API_BASE}${path}?${query}` : `${API_BASE}${path}`;
 
-  const init = { method: options.method || "GET" };
+  const method = (options.method || "GET").toUpperCase();
+  const init = { method };
   if (options.body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(options.body);
   }
 
-  const res = await fetchWithRetry(url, init, options.retry);
+  const shouldRetry = options.retry ?? (method === "GET");
+  const res = await fetchWithRetry(url, init, shouldRetry);
 
   // HTTP 状态码不是 2xx 时，fetch 不会报错，需要自己检查 res.ok
   if (!res.ok) {

@@ -12,7 +12,7 @@ function formatVolume(value) {
 }
 
 async function loadDetail(stockCode) {
-  const data = await request(`/api/stocks/${stockCode}`, { days });
+  const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days });
   const s = data.stock;
   const rows = (data.history || []).map((h) => `
     <tr>
@@ -49,7 +49,7 @@ async function loadDetail(stockCode) {
     <section class="panel">
       <div class="panel-header">
         <h3>最近 ${(data.history || []).length} 个交易日行情明细</h3>
-        <span class="panel-meta">单位：元 / 万手（前 4/9 日均线不足显示 -）</span>
+        <span class="panel-meta">单位：元 / 万手（历史不足 5/10 日均线显示 -）</span>
       </div>
       <div class="table-wrap">
         <table>

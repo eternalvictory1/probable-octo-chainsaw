@@ -1,14 +1,28 @@
-// 列表页逻辑：加载统计、加载列表、渲染、筛选、排序与全库行情刷新
+// 列表页逻辑：市场统计、动态行业筛选、股票列表、排序与全库行情刷新
 
 let sortOrder = "desc"; // 默认按涨跌幅从高到低
 let statsVersion = 0;
 let listVersion = 0;
+let statusVersion = 0;
+let refreshBusy = false;
+
+function syncIndustryOptions(byIndustry) {
+  const select = document.getElementById("filter-industry");
+  if (!select || !byIndustry.length) return;
+  const current = select.value;
+  const industries = [...new Set(byIndustry.map((item) => item.industry).filter(Boolean))];
+  select.innerHTML =
+    '<option value="">全部行业</option>' +
+    industries.map((ind) => `<option value="${escapeHtml(ind)}">${escapeHtml(ind)}</option>`).join("");
+  if (industries.includes(current)) select.value = current;
+}
 
 async function loadStats({ rethrow = false } = {}) {
   const version = ++statsVersion;
   try {
-    const data = await request("/api/stats", {}, { retry: true });
+    const data = await request("/api/stats");
     if (version !== statsVersion) return;
+    syncIndustryOptions(data.by_industry || []);
     document.getElementById("stats").innerHTML = `
       <div class="card">
         <span class="card-label">收录股票总数</span>
@@ -38,15 +52,13 @@ async function loadStats({ rethrow = false } = {}) {
 async function loadStocks({ rethrow = false } = {}) {
   const keyword = document.getElementById("filter-keyword").value.trim();
   const industry = document.getElementById("filter-industry").value;
-
   const params = { page: 1, page_size: 10, order: sortOrder };
   if (keyword) params.keyword = keyword;
   if (industry) params.industry = industry;
 
-  // 首次加载或重试期间用户可能切换了筛选条件，仅渲染最后一次查询结果
   const version = ++listVersion;
   try {
-    const data = await request("/api/stocks", params, { retry: true });
+    const data = await request("/api/stocks", params);
     if (version === listVersion) renderList(data.items || []);
   } catch (err) {
     if (version === listVersion) {
@@ -59,13 +71,10 @@ async function loadStocks({ rethrow = false } = {}) {
 
 function renderList(items) {
   const tbody = document.getElementById("stock-list");
-
-  // 空数据：给出友好提示，而不是留一张空表
-  if (items.length === 0) {
+  if (!items.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无符合条件的股票数据</td></tr>';
     return;
   }
-
   tbody.innerHTML = items.map((s) => `
     <tr>
       <td class="code-cell">${escapeHtml(s.symbol)}</td>
@@ -78,85 +87,48 @@ function renderList(items) {
   `).join("");
 }
 
-// 点击「涨跌幅」表头切换升序 / 降序
 function toggleChangePctSort() {
   sortOrder = sortOrder === "desc" ? "asc" : "desc";
   const arrow = document.getElementById("sort-arrow");
   const label = document.getElementById("sort-label");
-  if (arrow) {
-    arrow.textContent = sortOrder === "desc" ? "↓" : "↑";
-  }
+  if (arrow) arrow.textContent = sortOrder === "desc" ? "↓" : "↑";
   if (label) {
-    label.textContent =
-      sortOrder === "desc"
-        ? "按涨跌幅从高到低排序（点击「涨跌幅」表头可切换）"
-        : "按涨跌幅从低到高排序（点击「涨跌幅」表头可切换）";
+    label.textContent = `按涨跌幅${sortOrder === "desc" ? "从高到低" : "从低到高"}排序（点击「涨跌幅」表头可切换）`;
   }
   loadStocks();
 }
 
-// 绑定筛选与排序交互（点击查询、切换行业、按回车、点表头排序）
-document.getElementById("btn-search").addEventListener("click", () => loadStocks());
-document.getElementById("filter-industry").addEventListener("change", () => loadStocks());
-document.getElementById("filter-keyword").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") loadStocks();
-});
-document.getElementById("sort-change-pct").addEventListener("click", toggleChangePctSort);
+// ==================== 全库行情刷新 ====================
 
-// ==================== 「更新数据」按钮（全库行情刷新） ====================
-
-let statusVersion = 0;
-let refreshBusy = false; // 请求进行中，防止重复提交
-
-function setRefreshInfo(text) {
-  const info = document.getElementById("refresh-info");
-  if (info) info.textContent = text;
-}
-
-function setRefreshButton(text, disabled) {
+function setRefreshUI(btnText, disabled, infoText) {
   const btn = document.getElementById("btn-refresh");
-  if (!btn) return;
-  btn.textContent = text;
-  btn.disabled = disabled;
-}
-
-function refreshDataText(status) {
-  return status.data_latest_date
-    ? `当前数据截至 ${status.data_latest_date}`
-    : "暂无行情数据";
-}
-
-function refreshStatusText(status) {
-  const dataText = refreshDataText(status);
-  if (status.last_updated_today) return `${dataText} · 上次更新：${status.last_updated_at}`;
-  if (status.last) return `${dataText} · 上次更新：${status.last.refreshed_at}`;
-  return `${dataText} · 今日尚未更新数据`;
+  if (btn) {
+    btn.textContent = btnText;
+    btn.disabled = disabled;
+  }
+  const info = document.getElementById("refresh-info");
+  if (info && infoText !== undefined) info.textContent = infoText;
 }
 
 async function loadRefreshStatus(notice) {
-  if (refreshBusy) {
-    setRefreshButton("更新中…", true);
-    if (notice) setRefreshInfo(notice);
-    return;
-  }
+  if (refreshBusy) return setRefreshUI("更新中…", true, notice);
   const version = ++statusVersion;
   try {
-    const status = await request("/api/stocks/refresh/status", {}, { retry: true });
+    const s = await request("/api/stocks/refresh/status");
     if (version !== statusVersion) return;
-    if (status.running) {
-      setRefreshButton("更新中…", true);
-      setRefreshInfo(notice || `${refreshDataText(status)} · 正在更新中，请稍候…`);
-    } else if (status.last_updated_today) {
-      setRefreshButton("今日已更新", true);
-      setRefreshInfo(notice || refreshStatusText(status));
+    const dateText = s.data_latest_date ? `当前数据截至 ${s.data_latest_date}` : "暂无行情数据";
+    if (s.running) {
+      setRefreshUI("更新中…", true, notice || `${dateText} · 正在更新中，请稍候…`);
+    } else if (s.last_updated_today) {
+      setRefreshUI("今日已更新", true, notice || `${dateText} · 上次更新：${s.last_updated_at}`);
     } else {
-      setRefreshButton("更新数据", false);
-      setRefreshInfo(notice || refreshStatusText(status));
+      const tail = s.last ? `上次更新：${s.last.refreshed_at}` : "今日尚未更新数据";
+      setRefreshUI("更新数据", false, notice || `${dateText} · ${tail}`);
     }
   } catch (err) {
-    if (version !== statusVersion) return;
-    setRefreshButton("更新数据", false);
-    setRefreshInfo(notice || `更新状态加载失败：${err.message}`);
+    if (version === statusVersion) {
+      setRefreshUI("更新数据", false, notice || `更新状态加载失败：${err.message}`);
+    }
   }
 }
 
@@ -164,8 +136,7 @@ async function handleRefreshClick() {
   if (refreshBusy) return;
   ++statusVersion;
   refreshBusy = true;
-  setRefreshButton("更新中…", true);
-  setRefreshInfo("正在逐只拉取最新日线（约 20~30 秒），请勿关闭页面…");
+  setRefreshUI("更新中…", true, "正在逐只拉取最新日线（约 20~30 秒），请勿关闭页面…");
 
   let notice;
   try {
@@ -174,8 +145,8 @@ async function handleRefreshClick() {
       .filter((item) => !item.ok)
       .map((item) => `${item.symbol} ${item.name || ""}：${item.error}`);
     notice = `更新完成：成功 ${data.success} 只，失败 ${data.failed} 只` +
-      (data.latest_date ? `，数据截至 ${data.latest_date}` : "");
-    if (failures.length) notice += `（${failures.join("；")}）`;
+      (data.latest_date ? `，数据截至 ${data.latest_date}` : "") +
+      (failures.length ? `（${failures.join("；")}）` : "");
     try {
       await Promise.all([loadStats({ rethrow: true }), loadStocks({ rethrow: true })]);
     } catch (reloadErr) {
@@ -189,7 +160,14 @@ async function handleRefreshClick() {
   await loadRefreshStatus(notice);
 }
 
+document.getElementById("btn-search").addEventListener("click", () => loadStocks());
+document.getElementById("filter-industry").addEventListener("change", () => loadStocks());
+document.getElementById("filter-keyword").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") loadStocks();
+});
+document.getElementById("sort-change-pct").addEventListener("click", toggleChangePctSort);
 document.getElementById("btn-refresh").addEventListener("click", handleRefreshClick);
+
 loadStats();
 loadStocks();
 loadRefreshStatus();

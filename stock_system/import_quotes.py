@@ -44,7 +44,8 @@ def clean_quotes(raw, symbol):
         raise ValueError("日期、价格或成交量缺失或越界")
     if (df["volume"] % 1 != 0).any():
         raise ValueError("成交股数必须为整数")
-    df = df.drop_duplicates("trade_date", keep="last").sort_values("trade_date").tail(120).copy()
+    # 保留近 180 天内的全部交易日（约 124 个），与 data/clean/quotes_clean.csv 保持一致
+    df = df.drop_duplicates("trade_date", keep="last").sort_values("trade_date").copy()
     if len(df) < 90:
         raise ValueError(f"仅有 {len(df)} 个交易日，保留原有行情")
     for column in PRICES:

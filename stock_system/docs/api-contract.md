@@ -59,7 +59,7 @@
 
 - **响应字段（`200 OK`，位于 `data` 内）**：
   - `stock`：个股基本信息对象（`symbol`、`name`、`industry`、`close`、`change_pct`）
-  - `history`：按交易日**从旧到新**排列的日线数组，每项包含 `trade_date`、`open`、`high`、`low`、`close`、`volume`、`change_pct`、`ma5`（不足 5 日为 `null`）、`ma10`（不足 10 日为 `null`）
+  - `history`：按交易日**从旧到新**排列的日线数组，每项包含 `trade_date`、`open`、`high`、`low`、`close`、`volume`、`change_pct`、`ma5`、`ma10`（后端会额外预读最多 9 个前置交易日计算均线，仅在库内总历史不足 5/10 日时返回 `null`）
 - **错误响应**：
   - `404` `{"detail": "股票不存在"}`
   - `422` 参数不合法（如代码非 6 位或 `days` 超出范围）
@@ -137,7 +137,7 @@
 
 - **行为说明**：
   - 目标股票来自 `stocks` 表（而非写死的 8 只），新收录的股票也会一起更新；
-  - 逐只调用新浪日线接口（与 `import_quotes.py` 同一套清洗、入库逻辑），每次请求间隔 2 秒，取近 180 天内的全部交易日（约 120 个）；
+  - 逐只调用新浪日线接口（与 `import_quotes.py` 共用 `etl/quote_cleaner.py` 清洗内核，先计算真实涨跌幅再截取每股最近 120 个交易日），每次请求间隔 2 秒；
   - 单只失败不会中断整批，失败原因见 `results[].error`，只使用在线最新行情（不把旧 CSV 回退当成功）。
 - **成功响应（`200 OK`，位于 `data` 内）**：
 

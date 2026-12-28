@@ -1,4 +1,8 @@
-"""采集新浪前复权日线，按股票事务替换本地 MySQL 行情（支持断网回退本地 CSV）。"""
+"""采集新浪前复权日线，按股票事务替换本地 MySQL 行情（支持断网回退本地 CSV）。
+
+与离线 ETL 共用 etl/quote_cleaner.py 的日线清洗规则：
+先用全量原始日线算出真实涨跌幅，再截取每股最近 120 个交易日写入数据库。
+"""
 import re
 import sys
 import time
@@ -6,11 +10,11 @@ from datetime import date, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import akshare as ak
 import pandas as pd
 from sqlalchemy import text
 
 from database import INSERT_QUOTE_SQL, INSERT_STOCK_SQL, engine, init_db
+from etl.quote_cleaner import clean_daily
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 STOCK_POOL = [
@@ -23,9 +27,12 @@ STOCK_POOL = [
     ("600276", "sh600276", "恒瑞医药", "医药生物"),
     ("000063", "sz000063", "中兴通讯", "信息技术"),
 ]
-PREFIX = {**dict.fromkeys("6", "sh"), **dict.fromkeys("03", "sz"),
-          **dict.fromkeys("849", "bj")}
-PRICES = ["open", "high", "low", "close"]
+PREFIX = {
+    **dict.fromkeys("6", "sh"),
+    **dict.fromkeys("03", "sz"),
+    **dict.fromkeys("849", "bj"),
+}
+QUOTE_COLUMNS = ["symbol", "trade_date", "open", "high", "low", "close", "volume", "change_pct"]
 
 
 def market_symbol_for(symbol):
@@ -36,42 +43,35 @@ def market_symbol_for(symbol):
 
 
 def clean_quotes(raw, symbol):
-    df = raw[["date", *PRICES, "volume"]].rename(columns={"date": "trade_date"})
-    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="raise").dt.strftime("%Y-%m-%d")
-    for column in [*PRICES, "volume"]:
-        df[column] = pd.to_numeric(df[column], errors="raise")
-    if df.isna().any().any() or not df["volume"].between(0, 2**63 - 1).all():
-        raise ValueError("日期、价格或成交量缺失或越界")
-    if (df["volume"] % 1 != 0).any():
-        raise ValueError("成交股数必须为整数")
-    # 保留近 180 天内的全部交易日（约 124 个），与 data/clean/quotes_clean.csv 保持一致
-    df = df.drop_duplicates("trade_date", keep="last").sort_values("trade_date").copy()
-    if len(df) < 90:
-        raise ValueError(f"仅有 {len(df)} 个交易日，保留原有行情")
-    for column in PRICES:
-        df[column] = df[column].map(lambda value: round(float(value), 2))
-        if not df[column].between(0.01, 99999999.99).all():
-            raise ValueError(f"{column} 价格异常")
-    df["volume"] = df["volume"].astype("int64")
-    df["change_pct"] = (df["close"].pct_change() * 100).round(2).fillna(0)
-    df["symbol"] = symbol
-    return df.to_dict("records")
+    """使用共用清洗内核整理单只股票日线，至少需 90 个有效交易日，保留最新 120 日。"""
+    frame = clean_daily(raw.assign(symbol=symbol))
+    if len(frame) < 90:
+        raise ValueError(f"仅有 {len(frame)} 个交易日，保留原有行情")
+    return frame[QUOTE_COLUMNS].to_dict("records")
 
 
 def save_quotes(symbol, name, industry, quotes):
     last = quotes[-1]
-    snapshot = dict(symbol=symbol, name=name, industry=industry,
-                    close=last["close"], change_pct=last["change_pct"])
+    snapshot = dict(
+        symbol=symbol,
+        name=name,
+        industry=industry,
+        close=float(last["close"]),
+        change_pct=float(last["change_pct"]),
+    )
     with engine.begin() as conn:
         key = {"symbol": symbol}
         conn.execute(text("DELETE FROM daily_quotes WHERE symbol = :symbol"), key)
         conn.execute(text(INSERT_QUOTE_SQL), quotes)
         exists = conn.execute(text("SELECT 1 FROM stocks WHERE symbol = :symbol"), key).scalar()
         if exists:
-            conn.execute(text("""
-                UPDATE stocks SET name=:name, industry=:industry,
-                    close=:close, change_pct=:change_pct WHERE symbol=:symbol
-            """), snapshot)
+            conn.execute(
+                text("""
+                    UPDATE stocks SET name=:name, industry=:industry,
+                        close=:close, change_pct=:change_pct WHERE symbol=:symbol
+                """),
+                snapshot,
+            )
         else:
             conn.execute(text(INSERT_STOCK_SQL), snapshot)
 
@@ -82,13 +82,17 @@ def import_local_csv(symbol, market_symbol, name, industry):
     if not path.exists():
         return 0
     try:
-        quotes = clean_quotes(pd.read_csv(path), symbol)
+        raw = pd.read_csv(path, dtype={"volume": str})
+        quotes = clean_quotes(raw, symbol)
         save_quotes(symbol, name, industry, quotes)
     except Exception as exc:
         print(f"{market_symbol} 本地 CSV 导入失败：{type(exc).__name__} {str(exc)[:200]}", flush=True)
         return 0
-    print(f"[本地CSV] {name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
-          f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元", flush=True)
+    print(
+        f"[本地CSV] {name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
+        f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元",
+        flush=True,
+    )
     return len(quotes)
 
 
@@ -110,15 +114,20 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
     """
     temp_path = None
     try:
-        if not re.fullmatch(r"[603849][0-9]{5}", symbol) or PREFIX[symbol[0]] + symbol != market_symbol:
+        if market_symbol_for(symbol) != market_symbol:
             raise ValueError("股票代码或市场前缀错误")
-        if not all(0 < len(value.strip()) and len(value) <= 20 for value in (name, industry)):
+        if not all(0 < len(value.strip()) <= 20 for value in (name, industry)):
             raise ValueError("名称、行业须为 1 至 20 个字符")
+        import akshare as ak  # 仅在线拉取时延迟加载，离线运行更快
+
         end = date.today()
         start = end - timedelta(days=180)
         raw = ak.stock_zh_a_hist_sina(
-            symbol=market_symbol, period="daily", start_date=start.strftime("%Y%m%d"),
-            end_date=end.strftime("%Y%m%d"), adjust="qfq",
+            symbol=market_symbol,
+            period="daily",
+            start_date=start.strftime("%Y%m%d"),
+            end_date=end.strftime("%Y%m%d"),
+            adjust="qfq",
         )
         if raw is None or raw.empty:
             raise ValueError("新浪返回空行情")
@@ -128,13 +137,19 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
         with NamedTemporaryFile(dir=DATA_DIR, delete=False, suffix=".tmp") as temp:
             temp_path = Path(temp.name)
         raw.to_csv(temp_path, index=False, encoding="utf-8-sig")
-        quotes = clean_quotes(pd.read_csv(temp_path), symbol)
+        quotes = clean_quotes(
+            pd.read_csv(temp_path, dtype={"volume": str}),
+            symbol,
+        )
         temp_path.replace(path)
         save_quotes(symbol, name, industry, quotes)
     except Exception as exc:
         if raise_errors:
             raise
-        print(f"{market_symbol} 在线拉取失败（{type(exc).__name__}：{str(exc)[:120]}），尝试回退本地 CSV…", flush=True)
+        print(
+            f"{market_symbol} 在线拉取失败（{type(exc).__name__}：{str(exc)[:120]}），尝试回退本地 CSV…",
+            flush=True,
+        )
         if not allow_fallback:
             print(f"{market_symbol} 跳过：已关闭本地 CSV 回退", flush=True)
             return 0
@@ -146,8 +161,11 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
-    print(f"{name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
-          f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元", flush=True)
+    print(
+        f"{name} {symbol} 写入 {len(quotes)} 日，{quotes[0]['trade_date']} 至 "
+        f"{quotes[-1]['trade_date']}，最新收盘 {quotes[-1]['close']:.2f} 元",
+        flush=True,
+    )
     return len(quotes)
 
 

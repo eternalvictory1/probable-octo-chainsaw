@@ -7,12 +7,17 @@
 用法（在 stock_system 或 etl 目录下均可运行）：
     python etl/build_report.py
 """
-import re
+import sys
 from pathlib import Path
 
 import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from etl.quote_cleaner import KEY, PRICES, normalize_keys, parse_volume, read_daily_files, valid_prices
+
 RAW_DIR = BASE_DIR / "data" / "raw"
 CLEAN_DIR = BASE_DIR / "data" / "clean"
 DOCS_DIR = BASE_DIR / "docs"
@@ -28,28 +33,7 @@ def _date_format(value) -> str:
 
 
 def build_reports() -> None:
-    raw_quotes_path = RAW_DIR / "quotes_raw.csv"
-    if raw_quotes_path.exists():
-        raw = pd.read_csv(raw_quotes_path)
-    else:
-        raw_files = sorted(RAW_DIR.glob("quotes_*_daily.csv"))
-        if not raw_files:
-            raise FileNotFoundError(
-                f"{RAW_DIR} 下未找到 quotes_raw.csv 或 quotes_*_daily.csv，请先运行 python etl/clean_pipeline.py"
-            )
-        frames = []
-        for path in raw_files:
-            part = pd.read_csv(path)
-            if "symbol" not in part.columns:
-                match = re.search(r"quotes_([a-z]{2}\d{6})_daily\.csv$", path.name, re.I)
-                if match:
-                    part.insert(0, "symbol", match.group(1).lower())
-            frames.append(part)
-        raw = pd.concat(frames, ignore_index=True)
-
-    if "date" in raw.columns and "trade_date" not in raw.columns:
-        raw = raw.rename(columns={"date": "trade_date"})
-
+    raw = read_daily_files(RAW_DIR)
     clean = pd.read_csv(CLEAN_DIR / "quotes_clean.csv", dtype={"symbol": str})
     monthly = pd.read_csv(CLEAN_DIR / "monthly_summary.csv", dtype={"symbol": str})
 
@@ -62,20 +46,13 @@ def build_reports() -> None:
     clean_names = pd.read_csv(CLEAN_DIR / "stocks_clean.csv", dtype=str)
 
     # ---------- 1. 统计“清洗前”的各项指标 ----------
-    symbol6 = (
-        raw["symbol"]
-        .astype(str)
-        .str.lower()
-        .str.replace(r"^(sh|sz|bj)", "", regex=True)
-        .str.fullmatch(r"\d{6}")
+    before = normalize_keys(raw)
+    price_outliers = sum(
+        int((before[col].notna() & valid_prices(before[col]).isna()).sum())
+        for col in PRICES
     )
-    before = raw[symbol6]
-    volume = pd.to_numeric(
-        before["volume"].astype(str).str.replace("万", "", regex=False), errors="coerce"
-    )
-    median = before.groupby("symbol")["close"].transform("median")
-    close_outliers = int(((before["close"] > median * 2) | (before["close"] < median / 2)).sum())
-    volume_outliers = int((volume < 0).sum())
+    volume_outliers = sum(parse_volume(v) is None for v in before["volume"].dropna())
+    fields_checked = [*PRICES, "volume"]
     has_volume_unit = "是" if before["volume"].astype(str).str.contains("万", na=False).any() else "否"
 
     code_col = "股票代码" if "股票代码" in raw_names.columns else "symbol"
@@ -95,7 +72,7 @@ def build_reports() -> None:
         "",
         f"- 数据：A 股 {clean['symbol'].nunique()} 只股票的前复权（`qfq`）日线行情，{clean['trade_date'].min()} 至 {clean['trade_date'].max()}",
         "- 来源：新浪财经公开日线接口（通过 AKShare `stock_zh_a_hist_sina` 获取）",
-        "- 说明：与 Web 系统正式股票池保持同一口径，经清洗、格式统一与按月汇总后自动生成",
+        "- 说明：与 Web 系统正式股票池共用 `etl/quote_cleaner.py` 规则（先算涨跌幅再截每股最新 120 日）后自动生成",
         "",
         "## 1. 行数概况",
         "",
@@ -109,11 +86,12 @@ def build_reports() -> None:
         "",
         "| 检查项 | 清洗前 | 清洗后 | 处理方法 |",
         "| --- | --- | --- | --- |",
-        f"| 无关行（代码非 6 位数字） | {len(raw) - len(before)} | 0 | 过滤剔除 |",
-        f"| 重复行 | {int(before.duplicated().sum())} | {int(clean.duplicated().sum())} | `drop_duplicates()` 按股按日去重 |",
-        f"| 缺失值（收盘价、成交量） | {int(before[['close', 'volume']].isna().sum().sum())} | {int(clean[['close', 'volume']].isna().sum().sum())} | 收盘价按股前向填充；成交量补 0 |",
-        f"| 异常值（收盘价偏离中位数 2 倍） | {close_outliers} | 0 | 置空后按股前向填充 |",
-        f"| 异常值（成交量为负） | {volume_outliers} | 0 | 置空后补 0 |",
+        f"| 无效代码或交易日期 | {len(raw) - len(before)} | 0 | 过滤剔除 |",
+        f"| 同股同日重复行 | {int(before.duplicated(KEY).sum())} | {int(clean.duplicated(KEY).sum())} | `drop_duplicates()` 按股按日去重 |",
+        f"| 缺失值（四价、成交量） | {int(before[fields_checked].isna().sum().sum())} | {int(clean[fields_checked].isna().sum().sum())} | 同股前收补收盘，无前值舍弃；开盘用收盘补，高低用开收极值补，量补 0 |",
+        f"| 无效价格 | {price_outliers} | 0 | 开高低收须在 0.01 至 99999999.99 元之间，越界按缺失处理 |",
+        f"| 无效成交量 | {volume_outliers} | 0 | 换算后须为 0 至 2^63−1 的整数，异常补 0 |",
+        f"| 交易日窗口 | {len(before)} | {len(clean)} | 分股票按日期升序计算真实涨跌幅后，每股取最近 120 个交易日 |",
         f"| 日期格式种类 | {before['trade_date'].map(_date_format).nunique()} 种 | 1 种 | `pd.to_datetime()` 统一为 `YYYY-MM-DD` |",
         f"| 成交量含中文单位（万） | {has_volume_unit} | 否 | 换算为整数「股」 |",
         f"| 股票名单重复 | {int(raw_names[code_col].duplicated().sum())} | 0 | 按 6 位 `symbol` 去重 |",
@@ -162,7 +140,7 @@ def build_reports() -> None:
                 f"{sample_quote['open']:.2f} / {sample_quote['high']:.2f} / {sample_quote['low']:.2f} / {sample_quote['close']:.2f}",
             ),
             ("volume", "BIGINT", "成交量（股；前端展示万手需除以 1,000,000）", str(int(sample_quote["volume"]))),
-            ("change_pct", "DECIMAL(6, 2)", "日涨跌幅（%），首日无昨收记为 0", f"{sample_quote['change_pct']:.2f}"),
+            ("change_pct", "DECIMAL(6, 2)", "日涨跌幅（%），先基于全量原数据计算再截最新 120 日", f"{sample_quote['change_pct']:.2f}"),
         ],
         "monthly_summary（按月汇总分析表）": [
             ("symbol / name", "VARCHAR", "股票代码、股票名称", f"{sample_monthly['symbol']} / {sample_monthly['name']}"),

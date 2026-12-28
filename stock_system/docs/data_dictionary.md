@@ -21,7 +21,7 @@
 | trade_date | DATE | 交易日（YYYY-MM-DD） | 2026-12-25 |
 | open / high / low / close | DECIMAL(10, 2) | 开盘价、最高价、最低价、收盘价（元，前复权） | 1518.75 / 1537.70 / 1518.00 / 1531.49 |
 | volume | BIGINT | 成交量（股；前端展示万手需除以 1,000,000） | 2068055 |
-| change_pct | DECIMAL(6, 2) | 日涨跌幅（%），首日无昨收记为 0 | 0.31 |
+| change_pct | DECIMAL(6, 2) | 日涨跌幅（%），先基于全量原数据计算再截最新 120 日 | 0.31 |
 
 ## monthly_summary（按月汇总分析表）
 

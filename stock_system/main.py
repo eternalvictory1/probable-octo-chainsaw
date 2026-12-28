@@ -101,7 +101,7 @@ def list_stocks(
     order_sql = "ASC" if order == "asc" else "DESC"
 
     sql_count = f"SELECT COUNT(*) FROM stocks{where_sql}"
-    sql_items = f"SELECT * FROM stocks{where_sql} ORDER BY change_pct {order_sql} LIMIT :limit OFFSET :offset"
+    sql_items = f"SELECT * FROM stocks{where_sql} ORDER BY change_pct {order_sql}, symbol LIMIT :limit OFFSET :offset"
     query_params = {**params, "limit": page_size, "offset": (page - 1) * page_size}
 
     with engine.connect() as conn:
@@ -286,7 +286,8 @@ def get_stock(
         stock = conn.execute(text(sql_stock), {"symbol": symbol}).fetchone()
         if stock is None:
             raise HTTPException(status_code=404, detail="股票不存在")
-        rows = conn.execute(text(sql_history), {"symbol": symbol, "days": days}).fetchall()[::-1]
+        # 额外预读最多 9 个交易日计算 MA5 / MA10，最终仅返回请求的最新 days 天
+        rows = conn.execute(text(sql_history), {"symbol": symbol, "days": days + 9}).fetchall()[::-1]
 
     # 计算移动平均线：MA5 = 最近 5 天收盘价的平均值，MA10 同理
     history = [row_to_dict(r) for r in rows]
@@ -295,7 +296,7 @@ def get_stock(
         h["ma5"] = round(sum(closes[i - 4:i + 1]) / 5, 2) if i >= 4 else None
         h["ma10"] = round(sum(closes[i - 9:i + 1]) / 10, 2) if i >= 9 else None
 
-    return ok({"stock": row_to_dict(stock), "history": history})
+    return ok({"stock": row_to_dict(stock), "history": history[-days:]})
 
 '''`GET /api/stats` 统计接口，对应 `app.js` 的 `loadStats`：
 

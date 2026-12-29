@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+import unicodedata
 
 from fastapi import FastAPI, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -152,14 +153,14 @@ def _catalog():
 
 @app.get("/api/catalog/search")
 def search_catalog(q: str = "", limit: int = Query(8, ge=1, le=20)):
-    """本地联想，候选截断后一次性查询收录状态。"""
-    q = q.strip().casefold()
+    """本地联想，候选截断后一次性查询收录状态（兼容全角/半角字符与大小写）。"""
+    q = unicodedata.normalize("NFKC", q).strip().casefold()
     if not q:
         return ok([])
     matches = []
     catalog = _catalog()
     for symbol, item in catalog.items():
-        name = item["name"].casefold()
+        name = unicodedata.normalize("NFKC", item["name"]).casefold()
         if symbol == q:
             rank = 0
         elif symbol.startswith(q):
@@ -277,7 +278,7 @@ def refresh_all_stocks(
             at = _format_dt(done.refreshed_at, "%H:%M")
             raise HTTPException(status_code=429, detail=f"今日已更新过（{at}），请勿重复点击，明天再试")
         if not rows:
-            raise HTTPException(status_code=404, detail="数据库里暂无股票，无法更新")
+            raise HTTPException(status_code=404, detail="暂无自选股可更新")
 
         results = []
         for index, row in enumerate(rows):

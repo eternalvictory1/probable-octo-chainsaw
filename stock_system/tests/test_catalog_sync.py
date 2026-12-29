@@ -89,13 +89,18 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([(i["in_db"], i["is_default"]) for i in items],
                          [(False, False), (True, True), (True, False)])
         self.assertEqual(search("a")[0]["symbol"], "000002")
+        self.assertEqual(search("银行Ａ")[0]["symbol"], "000002")
         self.assertEqual(search("000", 1)[0]["symbol"], "000001")
         self.assertEqual(search("000001"), items[-1:])
         self.assertEqual(self.client.get("/api/catalog/search?limit=21").status_code, 422)
         stamp = self.catalog.stat().st_mtime + 5
-        self.catalog.write_text("symbol,name,industry\n000001,新名称,银行\n", encoding="utf-8-sig")
+        self.catalog.write_text(
+            "symbol,name,industry\n000001,新名称,银行\n000002,万科Ａ,其他\n",
+            encoding="utf-8-sig",
+        )
         os.utime(self.catalog, (stamp, stamp))
         self.assertEqual(search("000001")[0]["name"], "新名称")
+        self.assertEqual(search("万科a")[0]["symbol"], "000002")
         self.catalog.unlink()
         self.assertEqual(search("000001"), [])
         self.sina.assert_not_called()

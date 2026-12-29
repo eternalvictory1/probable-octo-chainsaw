@@ -185,7 +185,7 @@ async function searchStocks() {
     return;
   }
   try {
-    const items = await request("/api/catalog/search", { q, limit: 2 });
+    const items = await request("/api/catalog/search", { q, limit: 8 });
     if (version !== searchVersion) return;
     const match = items.length === 1 ? items[0] : items.find((s) => s.symbol === q);
     if (match) await selectStock(match);

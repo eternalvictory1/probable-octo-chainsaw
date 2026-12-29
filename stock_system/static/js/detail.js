@@ -37,7 +37,9 @@ async function loadDetail(stockCode) {
         <div class="detail-meta">
           <span class="tag">${escapeHtml(s.industry)}</span>
           <span>当前展示最近 ${(data.history || []).length} 个交易日</span>
+          <button type="button" id="sync-daily" class="action-link">刷新最新日线</button>
         </div>
+        <div id="sync-notice" role="status"></div>
       </div>
       <div class="detail-price-group">
         <span class="detail-price-label">最新收盘价</span>
@@ -71,6 +73,19 @@ async function loadDetail(stockCode) {
       </div>
     </section>
   `;
+  const refresh = document.getElementById("sync-daily");
+  refresh.onclick = async () => {
+    refresh.disabled = true;
+    refresh.textContent = "刷新中…";
+    try {
+      await request(`/api/stocks/${encodeURIComponent(stockCode)}/sync`, { force: true }, { method: "POST" });
+      await loadDetail(stockCode);
+    } catch (err) {
+      document.getElementById("sync-notice").textContent = `刷新失败：${err.message}`;
+      refresh.disabled = false;
+      refresh.textContent = "刷新最新日线";
+    }
+  };
 }
 
 function showError(message) {

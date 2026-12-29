@@ -70,6 +70,7 @@ def build_train_test() -> tuple[pd.DataFrame, pd.DataFrame]:
         """
         SELECT symbol, trade_date, open, high, low, close, volume, change_pct
         FROM daily_quotes
+        WHERE symbol IN (SELECT symbol FROM stocks WHERE is_default = 1)
         ORDER BY symbol, trade_date
         """
     )

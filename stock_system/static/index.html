@@ -29,7 +29,7 @@
       </div>
       <div class="header-actions">
         <span class="refresh-info" id="refresh-info">更新状态读取中…</span>
-        <button id="btn-refresh" class="refresh-btn" type="button" title="把数据库里所有股票更新到最新日线（每天一次）">更新数据</button>
+        <button id="btn-refresh" class="refresh-btn" type="button" title="更新自选股的最新日线（每天一次）">更新数据</button>
         <a class="nav-link" href="/docs" target="_blank" rel="noopener">API 文档</a>
         <button id="btn-theme" class="theme-btn" type="button" aria-label="切换明暗主题">暗夜看盘</button>
       </div>
@@ -44,8 +44,15 @@
 
     <!-- 筛选条件 -->
     <section class="filter">
-      <input id="filter-keyword" placeholder="搜索股票名称或 6 位代码（按回车查询）">
-      <select id="filter-industry">
+      <div class="stock-search">
+        <input id="filter-keyword" type="search" placeholder="搜索全市场 A 股名称或代码" aria-label="搜索全市场 A 股" autocomplete="off" aria-controls="suggestions" aria-expanded="false">
+        <div id="suggestions" hidden></div>
+      </div>
+      <select id="filter-scope" aria-label="收录范围">
+        <option value="default">仅看自选</option>
+        <option value="all">全部已收录</option>
+      </select>
+      <select id="filter-industry" aria-label="所属行业">
         <option value="">全部行业</option>
         <option value="白酒">白酒</option>
         <option value="新能源">新能源</option>
@@ -57,6 +64,7 @@
       </select>
       <button id="btn-search" type="button">查询</button>
     </section>
+    <div id="search-notice" role="status"></div>
 
     <!-- 股票列表卡片 -->
     <section class="panel">
@@ -83,6 +91,11 @@
           </tbody>
         </table>
       </div>
+      <nav class="pagination" aria-label="股票列表分页" hidden>
+        <button id="prev-page" class="action-link" type="button">上一页</button>
+        <span id="page-info" aria-live="polite"></span>
+        <button id="next-page" class="action-link" type="button">下一页</button>
+      </nav>
     </section>
   </main>
 

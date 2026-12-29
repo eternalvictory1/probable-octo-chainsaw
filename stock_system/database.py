@@ -1,7 +1,7 @@
 import os
 import re
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 try:
@@ -22,6 +22,17 @@ IS_MYSQL = DB_URL.startswith("mysql")
 TABLE_OPTIONS = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" if IS_MYSQL else ""
 AUTO_INCREMENT = "AUTO_INCREMENT" if IS_MYSQL else "AUTOINCREMENT"
 
+STOCK_POOL = [
+    ("600519", "sh600519", "贵州茅台", "白酒"),
+    ("000858", "sz000858", "五粮液", "白酒"),
+    ("300750", "sz300750", "宁德时代", "新能源"),
+    ("002594", "sz002594", "比亚迪", "汽车"),
+    ("600036", "sh600036", "招商银行", "银行"),
+    ("601318", "sh601318", "中国平安", "保险"),
+    ("600276", "sh600276", "恒瑞医药", "医药生物"),
+    ("000063", "sz000063", "中兴通讯", "信息技术"),
+]
+
 # 表 1：股票基本信息 + 最新行情
 CREATE_STOCKS_SQL = f"""
 CREATE TABLE IF NOT EXISTS stocks (
@@ -29,7 +40,9 @@ CREATE TABLE IF NOT EXISTS stocks (
     name VARCHAR(20) NOT NULL,
     industry VARCHAR(20) NOT NULL,
     close DECIMAL(10, 2) NOT NULL,
-    change_pct DECIMAL(6, 2) NOT NULL
+    change_pct DECIMAL(6, 2) NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    last_viewed_at DATETIME NULL
 ) {TABLE_OPTIONS}
 """
 
@@ -49,7 +62,7 @@ CREATE TABLE IF NOT EXISTS daily_quotes (
 ) {TABLE_OPTIONS}
 """
 
-# 表 3：全库行情更新记录（首页「更新数据」按钮使用：记录每次刷新结果，用于“每天一次”限制）
+# 表 3：自选行情更新记录（首页「更新数据」按钮使用：记录每次刷新结果，用于“每天一次”限制）
 CREATE_REFRESH_LOG_SQL = f"""
 CREATE TABLE IF NOT EXISTS refresh_log (
     id INTEGER PRIMARY KEY {AUTO_INCREMENT},
@@ -100,9 +113,18 @@ def init_db():
     """自动确保数据库和表存在"""
     ensure_database_exists()
     with engine.begin() as conn:
-        #1.执行建表 SQL
-        #这是 SQLAlchemy 原生执行 DDL（建表语句）的写法，告诉 SQLAlchemy，里面是一段原生 SQL 字符串，不要当成 ORM 表达式解析，执行建表
         conn.execute(text(CREATE_STOCKS_SQL))
+        columns = {col["name"] for col in inspect(conn).get_columns("stocks")}
+        if "is_default" not in columns:
+            conn.execute(text("ALTER TABLE stocks ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0"))
+        if "last_viewed_at" not in columns:
+            conn.execute(text("ALTER TABLE stocks ADD COLUMN last_viewed_at DATETIME NULL"))
+        if not conn.execute(text("SELECT 1 FROM stocks WHERE is_default = 1 LIMIT 1")).scalar():
+            conn.execute(
+                text("UPDATE stocks SET is_default = 1 WHERE symbol IN :seeds")
+                .bindparams(bindparam("seeds", expanding=True)),
+                {"seeds": [item[0] for item in STOCK_POOL]},
+            )
         conn.execute(text(CREATE_QUOTES_SQL))
         conn.execute(text(CREATE_REFRESH_LOG_SQL))
 

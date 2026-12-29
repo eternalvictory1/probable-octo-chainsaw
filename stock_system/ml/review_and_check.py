@@ -162,12 +162,15 @@ def check_db() -> bool:
     clean = pd.read_csv(CLEAN_DIR / "quotes_clean.csv", dtype={"symbol": str})
     clean = clean[["symbol", "trade_date", "open", "high", "low", "close", "volume", "change_pct"]].reset_index(drop=True)
 
+    symbols = {f"s{i}": symbol for i, symbol in enumerate(clean["symbol"].unique())}
+    placeholders = ", ".join(f":{key}" for key in symbols)
     db = read_sql(
-        """
+        f"""
         SELECT symbol, trade_date, open, high, low, close, volume, change_pct
         FROM daily_quotes
+        WHERE symbol IN ({placeholders})
         ORDER BY symbol, trade_date
-        """
+        """, symbols
     ).reset_index(drop=True)
     db["trade_date"] = db["trade_date"].astype(str).str[:10]
 
@@ -192,11 +195,14 @@ def check_db() -> bool:
         print("  行数不一致！请先运行 python import_quotes.py --offline 与 python etl/clean_pipeline.py")
 
     latest = db.sort_values("trade_date").groupby("symbol").tail(1).set_index("symbol").sort_index()
-    stocks = read_sql("SELECT symbol, name, industry, close, change_pct FROM stocks").set_index("symbol").sort_index()
+    stocks = read_sql("SELECT symbol, close, change_pct FROM stocks").set_index("symbol")
+    print(f"  库内共 {len(stocks)} 只股票，仅核对清洗表中的 {len(symbols)} 只种子股")
+    stocks = stocks.reindex(latest.index)
     close_ok = bool((stocks["close"].astype(float).round(2) == latest["close"].astype(float).round(2)).all())
     pct_ok = bool((stocks["change_pct"].astype(float).round(2) == latest["change_pct"].astype(float).round(2)).all())
     ok_all = ok_all and close_ok and pct_ok
     print(f"  stocks 最新收盘价一致：{close_ok}，最新涨跌幅一致：{pct_ok}")
+    print("  种子股对账一致" if ok_all else "  种子股对账不一致")
     return ok_all
 
 

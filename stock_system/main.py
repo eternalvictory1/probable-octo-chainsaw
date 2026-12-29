@@ -1,6 +1,8 @@
+import csv
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 import json
 import os
 import threading
@@ -10,13 +12,17 @@ from fastapi import FastAPI, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from database import INSERT_STOCK_SQL, engine, init_db
-from import_quotes import market_symbol_for, seed_from_local_csvs, sync_stock
+from import_quotes import (
+    CATALOG_PATH, SEED_SYMBOLS, evict_temp_stocks, market_symbol_for,
+    seed_from_local_csvs, sync_stock,
+)
 
 REFRESH_SLEEP_SECONDS = 2          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
+_symbol_locks = {}
 
 
 @asynccontextmanager
@@ -35,7 +41,7 @@ app = FastAPI(title="股票分析系统接口", version="1.0.0", lifespan=lifesp
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -57,6 +63,10 @@ class StockUpdate(BaseModel):
     change_pct: float = Field(0, ge=-20, le=20, description="涨跌幅（%）")
 
 
+class WatchlistUpdate(BaseModel):
+    is_default: bool
+
+
 def ok(data=None, message="success"):
     """统一的成功响应格式（code=0）。"""
     return {"code": 0, "message": message, "data": data}
@@ -68,6 +78,10 @@ def row_to_dict(row):
     for key in ("open", "high", "low", "close", "change_pct"):
         if key in item:
             item[key] = float(item[key])
+    if "is_default" in item:
+        item["is_default"] = bool(item["is_default"])
+    if "last_viewed_at" in item:
+        item["last_viewed_at"] = _format_dt(item["last_viewed_at"])
     return item
 
 
@@ -123,6 +137,61 @@ def _compact_refresh_detail(results, max_len=2000):
     return json.dumps({"truncated": True, "total": len(results), "failed_count": len(failed_items)})
 
 
+@lru_cache(maxsize=1)
+def _read_catalog(path, mtime):
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return {item["symbol"]: item for item in csv.DictReader(file)}
+
+
+def _catalog():
+    try:
+        return _read_catalog(CATALOG_PATH, CATALOG_PATH.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return {}
+
+
+@app.get("/api/catalog/search")
+def search_catalog(q: str = "", limit: int = Query(8, ge=1, le=20)):
+    """本地联想，候选截断后一次性查询收录状态。"""
+    q = q.strip().casefold()
+    if not q:
+        return ok([])
+    matches = []
+    catalog = _catalog()
+    for symbol, item in catalog.items():
+        name = item["name"].casefold()
+        if symbol == q:
+            rank = 0
+        elif symbol.startswith(q):
+            rank = 1
+        elif name == q:
+            rank = 2
+        elif name.startswith(q):
+            rank = 3
+        elif q in name:
+            rank = 4
+        elif q in symbol:
+            rank = 5
+        else:
+            continue
+        matches.append((rank, symbol))
+    symbols = [symbol for _, symbol in sorted(matches)[:limit]]
+    if not symbols:
+        return ok([])
+    sql = text("SELECT symbol, industry, is_default FROM stocks WHERE symbol IN :symbols")
+    sql = sql.bindparams(bindparam("symbols", expanding=True))
+    with engine.connect() as conn:
+        stocks = {row.symbol: row for row in conn.execute(sql, {"symbols": symbols})}
+    items = []
+    for symbol in symbols:
+        row = stocks.get(symbol)
+        item = dict(catalog[symbol], in_db=row is not None, is_default=bool(row and row.is_default))
+        if row and row.industry != "其他":
+            item["industry"] = row.industry
+        items.append(item)
+    return ok(items)
+
+
 @app.get("/api/stocks")
 def list_stocks(
     industry: str | None = None,
@@ -130,9 +199,12 @@ def list_stocks(
     order: str = Query("desc", pattern="^(asc|desc)$", description="涨跌幅排序：desc 从高到低 / asc 从低到高"),
     page: int = Query(1, ge=1, description="页码，从 1 开始"),
     page_size: int = Query(10, ge=1, le=100, description="每页条数"),
+    only_default: bool = False,
 ):
     """分页查询股票列表，支持按行业精确筛选、按名称/代码模糊搜索及按涨跌幅稳定排序。"""
     conditions, params = [], {}
+    if only_default:
+        conditions.append("is_default = 1")
     if industry:
         conditions.append("industry = :industry")
         params["industry"] = industry
@@ -160,7 +232,7 @@ def list_stocks(
 
 @app.get("/api/stocks/refresh/status")
 def refresh_status():
-    """查询全库行情刷新状态、数据库最新交易日与当前是否可刷新。"""
+    """查询自选行情刷新状态、数据库最新交易日与当前是否可刷新。"""
     with engine.connect() as conn:
         last = conn.execute(text("""
             SELECT refreshed_at, total, success, failed
@@ -190,14 +262,16 @@ def refresh_status():
 def refresh_all_stocks(
     force: bool = Query(False, description="忽略“今天已更新过”的限制强制重跑（仅调试/验收用）"),
 ):
-    """逐只在线拉取当前库内全部股票的最新日线（每只间隔 2 秒，默认每日限成功一次）。"""
+    """逐只在线拉取自选股的最新日线（每只间隔 2 秒，默认每日限成功一次）。"""
     if not _refresh_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="正在更新中，请勿重复点击")
 
     try:
         with engine.connect() as conn:
             done = _today_success_record(conn)
-            rows = conn.execute(text("SELECT symbol, name, industry FROM stocks ORDER BY symbol")).fetchall()
+            rows = conn.execute(text(
+                "SELECT symbol, name, industry FROM stocks WHERE is_default = 1 ORDER BY symbol"
+            )).fetchall()
 
         if not force and done is not None:
             at = _format_dt(done.refreshed_at, "%H:%M")
@@ -211,10 +285,11 @@ def refresh_all_stocks(
                 time.sleep(REFRESH_SLEEP_SECONDS)
             try:
                 market_symbol = market_symbol_for(row.symbol)
-                count = sync_stock(
-                    row.symbol, market_symbol, row.name, row.industry,
-                    allow_fallback=False, raise_errors=True,
-                )
+                with _symbol_locks.setdefault(row.symbol, threading.Lock()):
+                    count = sync_stock(
+                        row.symbol, market_symbol, row.name, row.industry,
+                        allow_fallback=False, raise_errors=True, save_csv=row.symbol in SEED_SYMBOLS,
+                    )
                 if not count:
                     raise ValueError("未获取到有效行情")
                 results.append({"symbol": row.symbol, "name": row.name, "ok": True, "days": count})
@@ -255,13 +330,70 @@ def refresh_all_stocks(
     }, message=f"更新完成：成功 {success} 只，失败 {failed} 只")
 
 
+def _touch_stock(conn, symbol):
+    conn.execute(text("UPDATE stocks SET last_viewed_at=:now WHERE symbol=:symbol"),
+                 {"symbol": symbol, "now": datetime.now().isoformat(" ")})
+    return conn.execute(text("SELECT * FROM stocks WHERE symbol=:symbol"), {"symbol": symbol}).first()
+
+
+@app.post("/api/stocks/{symbol}/sync")
+def sync_one(symbol: str = Path(..., min_length=6, max_length=6), force: bool = False):
+    try:
+        market_symbol = market_symbol_for(symbol)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+
+    with _symbol_locks.setdefault(symbol, threading.Lock()):
+        key = {"symbol": symbol}
+        sql = text("SELECT * FROM stocks WHERE symbol=:symbol")
+        with engine.begin() as conn:
+            row = conn.execute(sql, key).first() if force else _touch_stock(conn, symbol)
+        if row and not force:
+            return ok({"stock": row_to_dict(row), "synced": False, "days": None, "evicted": []},
+                      message="已命中本地缓存")
+
+        item = row._mapping if row else _catalog().get(symbol)
+        if not item:
+            raise HTTPException(404, detail="名录中未找到该股票代码")
+        try:
+            count = sync_stock(
+                symbol, market_symbol, item["name"], item["industry"],
+                allow_fallback=False, raise_errors=True, save_csv=symbol in SEED_SYMBOLS,
+                is_default=None,
+            )
+        except OSError as exc:
+            raise HTTPException(502, detail=_refresh_error_text(exc)) from exc
+        except (ValueError, KeyError, IndexError) as exc:
+            raise HTTPException(422, detail=_refresh_error_text(exc)) from exc
+
+        evicted = evict_temp_stocks()
+        with engine.connect() as conn:
+            row = conn.execute(sql, key).first()
+        if row is None:
+            raise HTTPException(409, detail="该股票已被移出缓存，请检查缓存容量后重试")
+        return ok({"stock": row_to_dict(row), "synced": True, "days": count, "evicted": evicted},
+                  message="已获取近 120 日行情并入库")
+
+
+@app.patch("/api/stocks/{symbol}/watchlist")
+def update_watchlist(update: WatchlistUpdate, symbol: str = Path(..., min_length=6, max_length=6)):
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE stocks SET is_default=:flag, last_viewed_at=:now WHERE symbol=:symbol"),
+                     {"flag": int(update.is_default), "now": datetime.now().isoformat(" "), "symbol": symbol})
+        row = conn.execute(text("SELECT * FROM stocks WHERE symbol=:symbol"), {"symbol": symbol}).first()
+        if row is None:
+            raise HTTPException(404, detail="股票不存在")
+    if not update.is_default:
+        evict_temp_stocks()
+    return ok(row_to_dict(row), message="已加入自选" if update.is_default else "已取消自选")
+
+
 @app.get("/api/stocks/{symbol}")
 def get_stock(
     symbol: str = Path(..., min_length=6, max_length=6, description="6 位股票代码"),
     days: int = Query(30, ge=10, le=60, description="返回最近几个交易日"),
 ):
     """查询个股基本信息及最近 days 个交易日行情（预读最多 9 日计算 MA5 / MA10）。"""
-    sql_stock = "SELECT * FROM stocks WHERE symbol = :symbol"
     sql_history = """
         SELECT trade_date, open, high, low, close, volume, change_pct
         FROM daily_quotes
@@ -269,8 +401,8 @@ def get_stock(
         ORDER BY trade_date DESC
         LIMIT :days
     """
-    with engine.connect() as conn:
-        stock = conn.execute(text(sql_stock), {"symbol": symbol}).fetchone()
+    with engine.begin() as conn:
+        stock = _touch_stock(conn, symbol)
         if stock is None:
             raise HTTPException(status_code=404, detail="股票不存在")
         rows = conn.execute(text(sql_history), {"symbol": symbol, "days": days + 9}).fetchall()[::-1]

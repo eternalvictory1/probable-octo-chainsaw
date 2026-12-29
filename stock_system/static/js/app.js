@@ -1,4 +1,14 @@
-// 列表页逻辑：市场统计、动态行业筛选、股票列表、排序与全库行情刷新
+// 列表页逻辑：全市场联想、已收录行情与自选刷新
+
+const keywordInput = document.getElementById("filter-keyword");
+const industrySelect = document.getElementById("filter-industry");
+const scopeSelect = document.getElementById("filter-scope");
+const suggestions = document.getElementById("suggestions");
+const noticeBar = document.getElementById("search-notice");
+const pagination = document.querySelector(".pagination");
+let currentPage = 1;
+let searchVersion = 0;
+let searchTimer;
 
 let sortOrder = "desc"; // 默认按涨跌幅从高到低
 let statsVersion = 0;
@@ -7,14 +17,12 @@ let statusVersion = 0;
 let refreshBusy = false;
 
 function syncIndustryOptions(byIndustry) {
-  const select = document.getElementById("filter-industry");
-  if (!select || !byIndustry.length) return;
-  const current = select.value;
+  const current = industrySelect.value;
   const industries = [...new Set(byIndustry.map((item) => item.industry).filter(Boolean))];
-  select.innerHTML =
+  industrySelect.innerHTML =
     '<option value="">全部行业</option>' +
     industries.map((ind) => `<option value="${escapeHtml(ind)}">${escapeHtml(ind)}</option>`).join("");
-  if (industries.includes(current)) select.value = current;
+  if (industries.includes(current)) industrySelect.value = current;
 }
 
 async function loadStats({ rethrow = false } = {}) {
@@ -50,18 +58,30 @@ async function loadStats({ rethrow = false } = {}) {
 }
 
 async function loadStocks({ rethrow = false } = {}) {
-  const keyword = document.getElementById("filter-keyword").value.trim();
-  const industry = document.getElementById("filter-industry").value;
-  const params = { page: 1, page_size: 10, order: sortOrder };
+  const keyword = keywordInput.value.trim();
+  const industry = industrySelect.value;
+  const params = { page: currentPage, page_size: 10, order: sortOrder, only_default: scopeSelect.value === "default" };
   if (keyword) params.keyword = keyword;
   if (industry) params.industry = industry;
 
   const version = ++listVersion;
   try {
     const data = await request("/api/stocks", params);
-    if (version === listVersion) renderList(data.items || []);
+    if (version !== listVersion) return;
+    const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+    if (data.page > pages) {
+      currentPage = pages;
+      return loadStocks({ rethrow });
+    }
+    renderList(data.items);
+    pagination.hidden = !data.total;
+    document.getElementById("page-info").textContent = `第 ${data.page}/${pages} 页（共 ${data.total} 只）`;
+    document.getElementById("prev-page").disabled = data.page <= 1;
+    document.getElementById("next-page").disabled = data.page >= pages;
+    return data;
   } catch (err) {
     if (version === listVersion) {
+      pagination.hidden = true;
       document.getElementById("stock-list").innerHTML =
         `<tr><td colspan="6" class="error">列表加载失败：${escapeHtml(err.message)}</td></tr>`;
     }
@@ -82,7 +102,12 @@ function renderList(items) {
       <td><span class="tag">${escapeHtml(s.industry)}</span></td>
       <td class="num">${s.close.toFixed(2)}</td>
       <td class="num"><span class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span></td>
-      <td><a class="action-link" href="/detail.html?symbol=${encodeURIComponent(s.symbol)}">查看详情 →</a></td>
+      <td>
+        <button type="button" class="watch-star" data-symbol="${escapeHtml(s.symbol)}"
+          aria-pressed="${s.is_default}" aria-label="${s.is_default ? "取消自选" : "加入自选"} ${escapeHtml(s.name)}"
+          title="${s.is_default ? "取消自选" : "加入自选"}">${s.is_default ? "★" : "☆"}</button>
+        <a class="action-link" href="/detail.html?symbol=${encodeURIComponent(s.symbol)}">查看详情 →</a>
+      </td>
     </tr>
   `).join("");
 }
@@ -95,10 +120,113 @@ function toggleChangePctSort() {
   if (label) {
     label.textContent = `按涨跌幅${sortOrder === "desc" ? "从高到低" : "从低到高"}排序（点击「涨跌幅」表头可切换）`;
   }
-  loadStocks();
+  firstPage();
 }
 
-// ==================== 全库行情刷新 ====================
+function closeSuggestions() {
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  suggestions.hidden = true;
+  keywordInput.setAttribute("aria-expanded", "false");
+  return ++searchVersion;
+}
+
+function firstPage() {
+  closeSuggestions();
+  noticeBar.textContent = "";
+  currentPage = 1;
+  return loadStocks();
+}
+
+function showSuggestions(items) {
+  suggestions.innerHTML = items.map((s) => `
+    <button type="button">
+      <span class="code-cell">${escapeHtml(s.symbol)}</span>
+      <strong>${escapeHtml(s.name)}</strong>
+      <span>${escapeHtml(s.industry)}</span>
+      <span class="tag">${s.is_default ? "自选" : s.in_db ? "已缓存" : "点击获取"}</span>
+    </button>`).join("");
+  suggestions.hidden = !items.length;
+  keywordInput.setAttribute("aria-expanded", String(!suggestions.hidden));
+  Array.from(suggestions.children).forEach((button, i) => {
+    button.onclick = () => selectStock(items[i]);
+  });
+}
+
+async function selectStock(item) {
+  const version = closeSuggestions();
+  noticeBar.textContent = item.in_db ? "" :
+    `正在从公开接口获取 ${item.name}（${item.symbol}）近 120 日行情并入库…`;
+  try {
+    // 已缓存的股票也通过 sync 更新访问时间，命中时只访问本地库。
+    const { stock, synced } = await request(`/api/stocks/${encodeURIComponent(item.symbol)}/sync`, {}, { method: "POST" });
+    if (synced) loadRefreshStatus();
+    if (version !== searchVersion) return;
+    keywordInput.value = stock.symbol;
+    industrySelect.value = "";
+    if (!stock.is_default) scopeSelect.value = "all";
+    await Promise.all([loadStats(), firstPage()]);
+  } catch (err) {
+    if (version === searchVersion) noticeBar.textContent = `获取失败：${err.message}`;
+  }
+}
+
+async function searchStocks() {
+  const q = keywordInput.value.trim();
+  const pending = firstPage();
+  const version = searchVersion;
+  const data = await pending;
+  if (!q || !data || version !== searchVersion) return;
+  if (data.total) {
+    const item = data.items[0];
+    if (data.total === 1 && (q === item.symbol || q === item.name) && /^[603849]\d{5}$/.test(item.symbol)) {
+      await selectStock({ ...item, in_db: true });
+    }
+    return;
+  }
+  try {
+    const items = await request("/api/catalog/search", { q, limit: 2 });
+    if (version !== searchVersion) return;
+    const match = items.length === 1 ? items[0] : items.find((s) => s.symbol === q);
+    if (match) await selectStock(match);
+    else if (items.length) showSuggestions(items);
+    else noticeBar.textContent = "本地名录中未找到匹配的股票";
+  } catch (err) {
+    if (version === searchVersion) noticeBar.textContent = `名录查询失败：${err.message}`;
+  }
+}
+
+keywordInput.addEventListener("input", () => {
+  const version = closeSuggestions();
+  const q = keywordInput.value.trim();
+  noticeBar.textContent = "";
+  if (!q) return firstPage();
+  searchTimer = setTimeout(async () => {
+    try {
+      const items = await request("/api/catalog/search", { q, limit: 8 });
+      if (version === searchVersion) showSuggestions(items);
+    } catch (err) {
+      if (version === searchVersion) noticeBar.textContent = `名录查询失败：${err.message}`;
+    }
+  }, 200);
+});
+
+document.getElementById("stock-list").addEventListener("click", async (event) => {
+  const button = event.target.closest(".watch-star");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await request(`/api/stocks/${encodeURIComponent(button.dataset.symbol)}/watchlist`, {}, {
+      method: "PATCH", body: { is_default: button.getAttribute("aria-pressed") !== "true" },
+    });
+    await Promise.all([loadStats(), loadStocks()]);
+  } catch (err) {
+    button.disabled = false;
+    noticeBar.textContent = `自选更新失败：${err.message}`;
+  }
+});
+
+// ==================== 自选行情刷新 ====================
 
 function setRefreshUI(btnText, disabled, infoText) {
   const btn = document.getElementById("btn-refresh");
@@ -136,7 +264,7 @@ async function handleRefreshClick() {
   if (refreshBusy) return;
   ++statusVersion;
   refreshBusy = true;
-  setRefreshUI("更新中…", true, "正在逐只拉取最新日线（约 20~30 秒），请勿关闭页面…");
+  setRefreshUI("更新中…", true, "正在逐只拉取自选股最新日线，请勿关闭页面…");
 
   let notice;
   try {
@@ -160,10 +288,29 @@ async function handleRefreshClick() {
   await loadRefreshStatus(notice);
 }
 
-document.getElementById("btn-search").addEventListener("click", () => loadStocks());
-document.getElementById("filter-industry").addEventListener("change", () => loadStocks());
-document.getElementById("filter-keyword").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") loadStocks();
+document.getElementById("btn-search").addEventListener("click", searchStocks);
+industrySelect.addEventListener("change", firstPage);
+scopeSelect.addEventListener("change", firstPage);
+keywordInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) searchStocks();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (!suggestions.hidden || searchTimer)) {
+    e.preventDefault();
+    closeSuggestions();
+    noticeBar.textContent = "";
+  }
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".stock-search") && (!suggestions.hidden || searchTimer)) closeSuggestions();
+});
+document.getElementById("prev-page").addEventListener("click", () => {
+  currentPage = Math.max(1, currentPage - 1);
+  loadStocks();
+});
+document.getElementById("next-page").addEventListener("click", () => {
+  currentPage++;
+  loadStocks();
 });
 document.getElementById("sort-change-pct").addEventListener("click", toggleChangePctSort);
 document.getElementById("btn-refresh").addEventListener("click", handleRefreshClick);

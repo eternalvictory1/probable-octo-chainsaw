@@ -51,7 +51,7 @@ class StockIn(BaseModel):
     """新增股票时提交的数据。"""
     symbol: str = Field(..., min_length=6, max_length=6, description="6 位股票代码")
     name: str = Field(..., min_length=1, max_length=20, description="股票名称")
-    industry: str = Field(..., min_length=1, description="所属行业")
+    industry: str = Field(..., min_length=1, max_length=20, description="所属行业")
     close: float = Field(..., gt=0, description="最新价，必须大于 0")
     change_pct: float = Field(0, ge=-20, le=20, description="涨跌幅（%）")
 
@@ -59,7 +59,7 @@ class StockIn(BaseModel):
 class StockUpdate(BaseModel):
     """修改股票时提交的数据。"""
     name: str = Field(..., min_length=1, max_length=20, description="股票名称")
-    industry: str = Field("其他", min_length=1, description="所属行业")
+    industry: str = Field("其他", min_length=1, max_length=20, description="所属行业")
     close: float = Field(..., gt=0, description="最新价，必须大于 0")
     change_pct: float = Field(0, ge=-20, le=20, description="涨跌幅（%）")
 
@@ -339,6 +339,7 @@ def _touch_stock(conn, symbol):
 
 @app.post("/api/stocks/{symbol}/sync")
 def sync_one(symbol: str = Path(..., min_length=6, max_length=6), force: bool = False):
+    """按需同步单只股票近 120 日行情入库（命中本地缓存不联网，超限自动按 LRU 清理临时股）。"""
     try:
         market_symbol = market_symbol_for(symbol)
     except ValueError as exc:
@@ -378,6 +379,7 @@ def sync_one(symbol: str = Path(..., min_length=6, max_length=6), force: bool = 
 
 @app.patch("/api/stocks/{symbol}/watchlist")
 def update_watchlist(update: WatchlistUpdate, symbol: str = Path(..., min_length=6, max_length=6)):
+    """加入或取消常驻自选股（常驻股免于 LRU 淘汰，取消后触发临时容量检查）。"""
     with engine.begin() as conn:
         conn.execute(text("UPDATE stocks SET is_default=:flag, last_viewed_at=:now WHERE symbol=:symbol"),
                      {"flag": int(update.is_default), "now": datetime.now().isoformat(" "), "symbol": symbol})

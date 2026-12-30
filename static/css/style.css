@@ -407,6 +407,16 @@ main {
 .watch-star, button.action-link { border: 0; cursor: pointer; }
 button.action-link:disabled { opacity: 0.5; cursor: default; }
 
+.detail-watch-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.detail-watch-btn[aria-pressed="true"]:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
 .pagination:not([hidden]) {
   display: flex;
   align-items: center;

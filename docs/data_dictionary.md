@@ -9,8 +9,8 @@
 | symbol | VARCHAR(6) PK | 6 位纯数字股票代码（保留前导零） | 600519 |
 | name | VARCHAR(20) | 股票简称 | 贵州茅台 |
 | industry | VARCHAR(20) | 所属行业 | 白酒 |
-| close | DECIMAL(10, 2) | 最新交易日收盘价（元，前复权） | 1531.49 |
-| change_pct | DECIMAL(6, 2) | 最新交易日涨跌幅（%） | 0.31 |
+| close | DECIMAL(10, 2) | 最新交易日收盘价（元，前复权） | 1532.00 |
+| change_pct | DECIMAL(6, 2) | 最新交易日涨跌幅（%） | 0.26 |
 | is_default | INTEGER | 是否为常驻自选股（1=常驻免于淘汰，0=临时缓存股） | 1 |
 | last_viewed_at | DATETIME | 最近搜索或访问时间（用于临时股 LRU 淘汰） | 2026-12-29 23:45:00 |
 
@@ -20,10 +20,10 @@
 | --- | --- | --- | --- |
 | id | INTEGER PK 自增 | 自增行号 | 1 |
 | symbol | VARCHAR(6) | 6 位股票代码（与 trade_date 联合唯一） | 600519 |
-| trade_date | DATE | 交易日（YYYY-MM-DD） | 2026-12-25 |
-| open / high / low / close | DECIMAL(10, 2) | 开盘价、最高价、最低价、收盘价（元，前复权） | 1518.75 / 1537.70 / 1518.00 / 1531.49 |
-| volume | BIGINT | 成交量（股；前端展示万手需除以 1,000,000） | 2068055 |
-| change_pct | DECIMAL(6, 2) | 日涨跌幅（%），先基于全量原数据计算再截最新 120 日 | 0.31 |
+| trade_date | DATE | 交易日（YYYY-MM-DD） | 2026-12-29 |
+| open / high / low / close | DECIMAL(10, 2) | 开盘价、最高价、最低价、收盘价（元，前复权） | 1528.00 / 1542.00 / 1523.00 / 1532.00 |
+| volume | BIGINT | 成交量（股；前端展示万手需除以 1,000,000） | 2310170 |
+| change_pct | DECIMAL(6, 2) | 日涨跌幅（%），先基于全量原数据计算再截最新 120 日 | 0.26 |
 
 ## monthly_summary（按月汇总分析表）
 
@@ -31,9 +31,9 @@
 | --- | --- | --- | --- |
 | symbol / name | VARCHAR | 股票代码、股票名称 | 600519 / 贵州茅台 |
 | year / month | INTEGER | 年份、月份 | 2026 / 12 |
-| trade_days | INTEGER | 当月交易日数 | 19 |
-| avg_close | DECIMAL | 当月平均收盘价（元） | 1499.23 |
-| total_volume | BIGINT | 当月累计成交量（股） | 64760944 |
+| trade_days | INTEGER | 当月交易日数 | 21 |
+| avg_close | DECIMAL | 当月平均收盘价（元） | 1502.16 |
+| total_volume | BIGINT | 当月累计成交量（股） | 69843826 |
 
 ## refresh_log（自选行情刷新日志表）
 

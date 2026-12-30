@@ -37,6 +37,8 @@ async function loadDetail(stockCode) {
         <div class="detail-meta">
           <span class="tag">${escapeHtml(s.industry)}</span>
           <span>当前展示最近 ${(data.history || []).length} 个交易日</span>
+          <button type="button" id="toggle-watchlist" class="action-link detail-watch-btn"
+            aria-pressed="${Boolean(s.is_default)}">${s.is_default ? "★ 已在自选" : "☆ 加入自选"}</button>
           <button type="button" id="sync-daily" class="action-link">刷新最新日线</button>
         </div>
         <div id="sync-notice" role="status"></div>
@@ -73,6 +75,26 @@ async function loadDetail(stockCode) {
       </div>
     </section>
   `;
+  const notice = document.getElementById("sync-notice");
+  const watchBtn = document.getElementById("toggle-watchlist");
+  watchBtn.onclick = async () => {
+    const next = watchBtn.getAttribute("aria-pressed") !== "true";
+    watchBtn.disabled = true;
+    try {
+      const updated = await request(`/api/stocks/${encodeURIComponent(stockCode)}/watchlist`, {}, {
+        method: "PATCH", body: { is_default: next },
+      });
+      const active = Boolean(updated.is_default);
+      watchBtn.setAttribute("aria-pressed", String(active));
+      watchBtn.textContent = active ? "★ 已在自选" : "☆ 加入自选";
+      notice.textContent = active ? "已加入自选（常驻保留，不参与缓存淘汰）" : "已取消自选";
+    } catch (err) {
+      notice.textContent = `自选更新失败：${err.message}`;
+    } finally {
+      watchBtn.disabled = false;
+    }
+  };
+
   const refresh = document.getElementById("sync-daily");
   refresh.onclick = async () => {
     refresh.disabled = true;
@@ -81,7 +103,7 @@ async function loadDetail(stockCode) {
       await request(`/api/stocks/${encodeURIComponent(stockCode)}/sync`, { force: true }, { method: "POST" });
       await loadDetail(stockCode);
     } catch (err) {
-      document.getElementById("sync-notice").textContent = `刷新失败：${err.message}`;
+      notice.textContent = `刷新失败：${err.message}`;
       refresh.disabled = false;
       refresh.textContent = "刷新最新日线";
     }

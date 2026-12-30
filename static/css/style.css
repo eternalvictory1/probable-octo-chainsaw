@@ -546,6 +546,31 @@ tbody tr:last-child td {
   color: var(--tag-text);
 }
 
+.tag-filter {
+  border: 1px solid transparent;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.tag-filter:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.tag-filter[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.tag-filter[aria-pressed="true"]:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
 /* 涨红跌绿：纯文本 & 胶囊徽章 */
 .up {
   color: var(--up);

@@ -95,11 +95,18 @@ function renderList(items) {
     tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无符合条件的股票数据</td></tr>';
     return;
   }
-  tbody.innerHTML = items.map((s) => `
+  const activeIndustry = industrySelect.value;
+  tbody.innerHTML = items.map((s) => {
+    const isActive = activeIndustry === s.industry;
+    return `
     <tr>
       <td class="code-cell">${escapeHtml(s.symbol)}</td>
       <td class="stock-name">${escapeHtml(s.name)}</td>
-      <td><span class="tag">${escapeHtml(s.industry)}</span></td>
+      <td>
+        <button type="button" class="tag tag-filter" data-industry="${escapeHtml(s.industry)}"
+          aria-pressed="${isActive}"
+          title="${isActive ? `已按「${escapeHtml(s.industry)}」筛选，再次点击查看全部` : `点击按「${escapeHtml(s.industry)}」筛选`}">${escapeHtml(s.industry)}</button>
+      </td>
       <td class="num">${s.close.toFixed(2)}</td>
       <td class="num"><span class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span></td>
       <td>
@@ -109,7 +116,8 @@ function renderList(items) {
         <a class="action-link" href="/detail.html?symbol=${encodeURIComponent(s.symbol)}">查看详情 →</a>
       </td>
     </tr>
-  `).join("");
+  `;
+  }).join("");
 }
 
 function toggleChangePctSort() {
@@ -212,6 +220,19 @@ keywordInput.addEventListener("input", () => {
 });
 
 document.getElementById("stock-list").addEventListener("click", async (event) => {
+  const industryBtn = event.target.closest(".tag-filter");
+  if (industryBtn) {
+    const industry = industryBtn.dataset.industry || "";
+    const next = industrySelect.value === industry ? "" : industry;
+    if (next && ![...industrySelect.options].some((opt) => opt.value === next)) {
+      industrySelect.add(new Option(next, next));
+    }
+    industrySelect.value = next;
+    keywordInput.value = "";
+    firstPage();
+    return;
+  }
+
   const button = event.target.closest(".watch-star");
   if (!button) return;
   button.disabled = true;

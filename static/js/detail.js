@@ -1,21 +1,33 @@
-// 详情页逻辑：从网址里取 symbol → 请求详情 → 渲染基本信息和最近行情
+// 详情页逻辑：个股概览、利好/利空指数快览、K 线 ↔ 交易明细互转与可折叠实时新闻
 
 const pageParams = new URLSearchParams(location.search);
 const symbol = pageParams.get("symbol");
-const days = pageParams.get("days") || 30;   // 可选：?days=10 表示只看最近 10 个交易日
+const DEFAULT_NEWS_VISIBLE = 3;
 
 const box = document.getElementById("detail");
-
-// 成交量原始单位为股（1 手 = 100 股），换算为万手需除以 1000000
-function formatVolume(value) {
-  return (value / 1000000).toFixed(2) + " 万手";
-}
-
 const SENTIMENT_META = {
   positive: { text: "利好", cls: "up" },
   neutral: { text: "中性", cls: "flat" },
   negative: { text: "利空", cls: "down" },
 };
+
+const state = {
+  days: Math.min(60, Math.max(10, Number(pageParams.get("days")) || 30)),
+  view: "kline",          // "kline" | "table"
+  selectedDate: "",
+  history: [],
+  stock: null,
+  sentiment: null,
+  newsFilter: "all",      // "all" | "positive" | "neutral" | "negative"
+  newsExpanded: false,
+  klineChart: null,
+  detailVersion: 0,
+  sentimentVersion: 0,
+};
+
+function formatVolume(value) {
+  return (value / 1000000).toFixed(2) + " 万手";
+}
 
 function summaryClass(summary) {
   if (summary === "偏多") return "up";
@@ -27,24 +39,101 @@ function safeExternalUrl(url) {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? url : "";
 }
 
-function renderSentiment(stockCode, data) {
-  const panel = document.getElementById("sentiment-panel");
-  if (!panel) return;
+function destroyChart() {
+  if (state.klineChart) {
+    state.klineChart.destroy();
+    state.klineChart = null;
+  }
+}
+
+function computeRangeMetrics(history) {
+  if (!history.length) return null;
+  const maxHigh = Math.max(...history.map((h) => h.high));
+  const minLow = Math.min(...history.map((h) => h.low));
+  const firstOpen = history[0].open;
+  const lastClose = history[history.length - 1].close;
+  const periodPct = firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0;
+  const avgVol = history.reduce((sum, h) => sum + (h.volume || 0), 0) / history.length;
+  return { maxHigh, minLow, periodPct, avgVol };
+}
+
+// ==================== 舆情指数快览 + 可折叠实时新闻 ====================
+
+function renderSentimentKpis(data) {
+  const kpiBox = document.getElementById("sentiment-kpis");
+  if (!kpiBox) return;
   const counts = data.counts || { positive: 0, neutral: 0, negative: 0 };
   const total = data.total || 0;
   const posPct = total ? Math.round((counts.positive / total) * 100) : 0;
   const negPct = total ? Math.round((counts.negative / total) * 100) : 0;
   const neuPct = total ? Math.max(0, 100 - posPct - negPct) : 100;
+
+  kpiBox.innerHTML = `
+    <div class="kpi-card kpi-positive">
+      <div class="kpi-top">
+        <span class="card-label">利好指数</span>
+        <span class="badge up">利好 ${counts.positive} 条</span>
+      </div>
+      <div class="kpi-value up">${posPct}<small>%</small></div>
+      <span class="muted-text">近 ${total} 条公开资讯中偏利好占比</span>
+    </div>
+    <div class="kpi-card kpi-negative">
+      <div class="kpi-top">
+        <span class="card-label">利空指数</span>
+        <span class="badge down">利空 ${counts.negative} 条</span>
+      </div>
+      <div class="kpi-value down">${negPct}<small>%</small></div>
+      <span class="muted-text">中性 ${counts.neutral} 条（${neuPct}%）</span>
+    </div>
+    <div class="kpi-card kpi-summary">
+      <div class="kpi-top">
+        <span class="card-label">综合情绪指数</span>
+        <span class="badge ${summaryClass(data.summary)}">${escapeHtml(data.summary || "中性")}</span>
+      </div>
+      <div class="kpi-value ${summaryClass(data.summary)}">${Number(data.score).toFixed(1)}<small>/100</small></div>
+      <div class="sentiment-bar" aria-label="利好中性利空占比">
+        <span class="bar-pos" style="width:${posPct}%"></span>
+        <span class="bar-neu" style="width:${neuPct}%"></span>
+        <span class="bar-neg" style="width:${negPct}%"></span>
+      </div>
+    </div>
+  `;
+}
+
+function renderNewsPanel(stockCode) {
+  const panel = document.getElementById("news-panel");
+  const data = state.sentiment;
+  if (!panel || !data) return;
+
+  const counts = data.counts || { positive: 0, neutral: 0, negative: 0 };
+  const allNews = data.news || [];
+  const filtered = state.newsFilter === "all"
+    ? allNews
+    : allNews.filter((item) => item.label === state.newsFilter);
+  const visible = state.newsExpanded ? filtered : filtered.slice(0, DEFAULT_NEWS_VISIBLE);
+  const remaining = Math.max(0, filtered.length - DEFAULT_NEWS_VISIBLE);
+
   const metaText = data.fetched_at
-    ? `${data.cached ? "本地缓存" : "实时抓取"} · 更新于 ${data.fetched_at}`
+    ? `${data.cached ? "本地缓存" : "实时抓取"} · ${data.fetched_at}`
     : "暂未获取到最新资讯";
 
-  const keywordsHtml = (data.keywords || []).length
-    ? data.keywords.map((k) => `<span class="tag">${escapeHtml(k.word)} <em>${k.count}</em></span>`).join("")
-    : '<span class="muted-text">暂无高频热词</span>';
+  const tabs = [
+    ["all", `全部 (${allNews.length})`],
+    ["positive", `利好 (${counts.positive})`],
+    ["neutral", `中性 (${counts.neutral})`],
+    ["negative", `利空 (${counts.negative})`],
+  ].map(([key, label]) => `
+    <button type="button" class="pill-btn ${state.newsFilter === key ? "active" : ""}" data-filter="${key}">
+      ${label}
+    </button>
+  `).join("");
 
-  const newsHtml = (data.news || []).length
-    ? data.news.map((item) => {
+  const keywordsHtml = (data.keywords || []).slice(0, 6)
+    .map((k) => `<span class="tag">${escapeHtml(k.word)} <em>${k.count}</em></span>`)
+    .join("");
+
+  const newsHtml = visible.length
+    ? visible.map((item) => {
         const meta = SENTIMENT_META[item.label] || SENTIMENT_META.neutral;
         const href = safeExternalUrl(item.url);
         const titleNode = href
@@ -64,7 +153,15 @@ function renderSentiment(stockCode, data) {
           </li>
         `;
       }).join("")
-    : '<li class="news-empty">暂未拉取到该股公开财经新闻</li>';
+    : '<li class="news-empty">当前筛选条件下暂无新闻</li>';
+
+  const toggleHtml = remaining > 0
+    ? `<div class="news-toggle-wrap">
+         <button type="button" id="btn-toggle-news" class="news-toggle-btn">
+           ${state.newsExpanded ? "收起新闻 ↑" : `显示更多新闻（还有 ${remaining} 条） ↓`}
+         </button>
+       </div>`
+    : "";
 
   const noticeHtml = data.notice
     ? `<div class="sentiment-notice" role="status">${escapeHtml(data.notice)}</div>`
@@ -73,75 +170,106 @@ function renderSentiment(stockCode, data) {
   panel.innerHTML = `
     <div class="panel-header">
       <div class="sentiment-head-left">
-        <h3>实时财经新闻与情感分析</h3>
+        <h3>实时财经新闻</h3>
         <span class="panel-meta">${escapeHtml(metaText)}</span>
       </div>
       <button type="button" id="btn-refresh-news" class="action-link">刷新资讯</button>
     </div>
     <div class="sentiment-body">
       ${noticeHtml}
-      <div class="sentiment-overview">
-        <div class="sentiment-score-box">
-          <span class="card-label">新闻情绪指数（0–100）</span>
-          <div class="sentiment-score-row">
-            <strong class="sentiment-score ${summaryClass(data.summary)}">${Number(data.score).toFixed(1)}</strong>
-            <span class="badge ${summaryClass(data.summary)}">${escapeHtml(data.summary || "中性")}</span>
-          </div>
-          <span class="muted-text">共分析 ${total} 条实时新闻 · 词典规则引擎</span>
-        </div>
-        <div class="sentiment-breakdown">
-          <div class="sentiment-bar" aria-label="利好中性利空占比">
-            <span class="bar-pos" style="width:${posPct}%"></span>
-            <span class="bar-neu" style="width:${neuPct}%"></span>
-            <span class="bar-neg" style="width:${negPct}%"></span>
-          </div>
-          <div class="sentiment-counts">
-            <span class="up">利好 ${counts.positive} 条（${posPct}%）</span>
-            <span class="flat">中性 ${counts.neutral} 条（${neuPct}%）</span>
-            <span class="down">利空 ${counts.negative} 条（${negPct}%）</span>
-          </div>
-          <div class="sentiment-keywords">${keywordsHtml}</div>
-        </div>
+      <div class="news-toolbar">
+        <div class="pill-group" role="tablist" aria-label="按情感筛选新闻">${tabs}</div>
+        <div class="sentiment-keywords">${keywordsHtml}</div>
       </div>
       <ul class="news-list">${newsHtml}</ul>
+      ${toggleHtml}
     </div>
   `;
 
-  const btn = document.getElementById("btn-refresh-news");
-  if (btn) {
-    btn.onclick = () => loadSentiment(stockCode, true);
+  panel.querySelectorAll(".pill-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.newsFilter = btn.dataset.filter;
+      state.newsExpanded = false;
+      renderNewsPanel(stockCode);
+    };
+  });
+
+  const toggleBtn = document.getElementById("btn-toggle-news");
+  if (toggleBtn) {
+    toggleBtn.onclick = () => {
+      state.newsExpanded = !state.newsExpanded;
+      renderNewsPanel(stockCode);
+    };
+  }
+
+  const refreshBtn = document.getElementById("btn-refresh-news");
+  if (refreshBtn) {
+    refreshBtn.onclick = () => loadSentiment(stockCode, true);
   }
 }
 
 async function loadSentiment(stockCode, refresh = false) {
-  const panel = document.getElementById("sentiment-panel");
-  if (!panel) return;
-  const btn = document.getElementById("btn-refresh-news");
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "刷新中…";
+  const version = ++state.sentimentVersion;
+  const refreshBtn = document.getElementById("btn-refresh-news");
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "刷新中…";
   }
   try {
     const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}/sentiment`, { refresh });
-    renderSentiment(stockCode, data);
+    if (version !== state.sentimentVersion) return;
+    state.sentiment = data;
+    renderSentimentKpis(data);
+    renderNewsPanel(stockCode);
   } catch (err) {
-    panel.innerHTML = `
-      <div class="panel-header">
-        <h3>实时财经新闻与情感分析</h3>
-        <button type="button" id="btn-refresh-news" class="action-link">重试</button>
-      </div>
-      <p class="error">新闻情绪加载失败：${escapeHtml(err.message)}</p>
-    `;
-    const retryBtn = document.getElementById("btn-refresh-news");
-    if (retryBtn) retryBtn.onclick = () => loadSentiment(stockCode, true);
+    if (version !== state.sentimentVersion) return;
+    const kpiBox = document.getElementById("sentiment-kpis");
+    if (kpiBox) {
+      kpiBox.innerHTML = `<div class="kpi-card kpi-error">舆情指数加载失败：${escapeHtml(err.message)}</div>`;
+    }
+    const panel = document.getElementById("news-panel");
+    if (panel) {
+      panel.innerHTML = `
+        <div class="panel-header">
+          <h3>实时财经新闻</h3>
+          <button type="button" id="btn-refresh-news" class="action-link">重试</button>
+        </div>
+        <p class="error">新闻加载失败：${escapeHtml(err.message)}</p>
+      `;
+      const retryBtn = document.getElementById("btn-refresh-news");
+      if (retryBtn) retryBtn.onclick = () => loadSentiment(stockCode, true);
+    }
   }
 }
 
-async function loadDetail(stockCode) {
-  const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days });
-  const s = data.stock;
-  const rows = (data.history || []).map((h) => `
-    <tr>
+// ==================== K 线图 ↔ 交易明细 互转面板 ====================
+
+function renderMarketPanel(stockCode) {
+  const panel = document.getElementById("market-panel");
+  if (!panel) return;
+  destroyChart();
+
+  const history = state.history || [];
+  const metrics = computeRangeMetrics(history);
+  const metricsHtml = metrics
+    ? `
+      <div class="range-metrics">
+        <div class="metric-item"><span>区间最高</span><strong class="up">${metrics.maxHigh.toFixed(2)}</strong></div>
+        <div class="metric-item"><span>区间最低</span><strong class="down">${metrics.minLow.toFixed(2)}</strong></div>
+        <div class="metric-item"><span>区间涨跌</span><strong class="${pctClass(metrics.periodPct)}">${formatPct(metrics.periodPct)}</strong></div>
+        <div class="metric-item"><span>日均成交量</span><strong>${formatVolume(metrics.avgVol)}</strong></div>
+      </div>
+    `
+    : "";
+
+  const dayTabs = [10, 30, 60].map((d) => `
+    <button type="button" class="pill-btn ${state.days === d ? "active" : ""}" data-days="${d}">${d}日</button>
+  `).join("");
+
+  // 交易明细按最新日期在最上方展示，点击任意一行可直接跳转回 K 线定位该交易日
+  const rows = [...history].reverse().map((h) => `
+    <tr class="clickable-row ${state.selectedDate === h.trade_date ? "row-active" : ""}"
+        data-date="${escapeHtml(h.trade_date)}" title="点击定位到 K 线图中的这一天">
       <td class="code-cell">${escapeHtml(h.trade_date)}</td>
       <td class="num">${h.open.toFixed(2)}</td>
       <td class="num">${h.high.toFixed(2)}</td>
@@ -152,17 +280,133 @@ async function loadDetail(stockCode) {
       <td class="num">${h.ma5 === null ? "-" : h.ma5.toFixed(2)}</td>
       <td class="num">${h.ma10 === null ? "-" : h.ma10.toFixed(2)}</td>
     </tr>
-  `).join("");
+  `).join("") || '<tr><td colspan="9" class="empty">暂无历史行情数据</td></tr>';
 
-  const tableBody = rows || '<tr><td colspan="9" class="empty">暂无历史行情数据</td></tr>';
+  panel.innerHTML = `
+    <div class="panel-header market-header">
+      <div class="market-title-group">
+        <h3>走势分析（最近 ${history.length} 个交易日）</h3>
+        <div class="pill-group" role="group" aria-label="选择展示周期">${dayTabs}</div>
+      </div>
+      <div class="segmented" role="tablist" aria-label="切换 K 线图与交易明细">
+        <button type="button" class="seg-btn ${state.view === "kline" ? "active" : ""}"
+          data-view="kline" role="tab" aria-selected="${state.view === "kline"}">K 线图</button>
+        <button type="button" class="seg-btn ${state.view === "table" ? "active" : ""}"
+          data-view="table" role="tab" aria-selected="${state.view === "table"}">交易明细</button>
+      </div>
+    </div>
+    ${metricsHtml}
+    <div id="view-kline" class="kline-wrap" ${state.view === "kline" ? "" : "hidden"}></div>
+    <div id="view-table" class="table-wrap" ${state.view === "table" ? "" : "hidden"}>
+      <table>
+        <thead>
+          <tr>
+            <th>日期</th>
+            <th class="num">开盘</th>
+            <th class="num">最高</th>
+            <th class="num">最低</th>
+            <th class="num">收盘</th>
+            <th class="num">成交量</th>
+            <th class="num">涨跌幅</th>
+            <th class="num">MA5</th>
+            <th class="num">MA10</th>
+          </tr>
+        </thead>
+        <tbody id="detail-tbody">${rows}</tbody>
+      </table>
+    </div>
+    <div class="market-footnote">
+      <span>${state.view === "kline"
+        ? "悬停查看十字准星行情 · 点击任意 K 线可直接切换到交易明细并定位当日"
+        : "最新交易日排在最前 · 点击任意明细行可直接切回 K 线图并高亮该日"}</span>
+      <span>单位：元 / 万手</span>
+    </div>
+  `;
 
+  // 周期切换（10 / 30 / 60 日，只重拉日线不重拉新闻）
+  panel.querySelectorAll("[data-days]").forEach((btn) => {
+    btn.onclick = () => {
+      const nextDays = Number(btn.dataset.days);
+      if (nextDays === state.days) return;
+      state.days = nextDays;
+      loadDetail(stockCode, { reloadSentiment: false });
+    };
+  });
+
+  // K 线图 ↔ 交易明细 互转
+  panel.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const nextView = btn.dataset.view;
+      if (nextView === state.view) return;
+      state.view = nextView;
+      renderMarketPanel(stockCode);
+    };
+  });
+
+  if (state.view === "kline") {
+    const klineBox = document.getElementById("view-kline");
+    state.klineChart = createKlineChart(klineBox, history, {
+      selectedDate: state.selectedDate,
+      onSelectDate(tradeDate) {
+        state.selectedDate = tradeDate;
+        state.view = "table";
+        renderMarketPanel(stockCode);
+        const targetRow = panel.querySelector(`tr[data-date="${CSS.escape(tradeDate)}"]`);
+        if (targetRow) targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      },
+    });
+  } else {
+    const tbody = document.getElementById("detail-tbody");
+    if (tbody) {
+      tbody.onclick = (event) => {
+        const row = event.target.closest("tr[data-date]");
+        if (!row) return;
+        state.selectedDate = row.dataset.date;
+        state.view = "kline";
+        renderMarketPanel(stockCode);
+      };
+    }
+  }
+}
+
+// ==================== 主加载入口 ====================
+
+async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
+  const version = ++state.detailVersion;
+  const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days: state.days });
+  if (version !== state.detailVersion) return;
+
+  state.stock = data.stock;
+  state.history = data.history || [];
+  const s = data.stock;
+  document.title = `${s.name} (${s.symbol}) · 个股详情`;
+
+  // 若骨架已渲染且仅切换周期或刷新日线，只局部刷新头卡片价格与走势面板，避免新闻闪烁
+  if (!reloadSentiment && document.getElementById("market-panel")) {
+    const latestEl = document.getElementById("detail-latest-date");
+    const priceEl = document.getElementById("detail-price");
+    const pctEl = document.getElementById("detail-pct");
+    if (latestEl) latestEl.textContent = `数据更新至 ${state.history.length ? state.history[state.history.length - 1].trade_date : "-"}`;
+    if (priceEl) {
+      priceEl.className = `detail-price ${pctClass(s.change_pct)}`;
+      priceEl.textContent = s.close.toFixed(2);
+    }
+    if (pctEl) {
+      pctEl.className = `badge ${pctClass(s.change_pct)}`;
+      pctEl.textContent = formatPct(s.change_pct);
+    }
+    renderMarketPanel(stockCode);
+    return;
+  }
+
+  destroyChart();
   box.innerHTML = `
     <section class="detail-card">
       <div class="detail-title-group">
         <h2>${escapeHtml(s.name)} <small>${escapeHtml(s.symbol)}</small></h2>
         <div class="detail-meta">
           <span class="tag">${escapeHtml(s.industry)}</span>
-          <span>当前展示最近 ${(data.history || []).length} 个交易日</span>
+          <span id="detail-latest-date">数据更新至 ${escapeHtml(state.history.length ? state.history[state.history.length - 1].trade_date : "-")}</span>
           <button type="button" id="toggle-watchlist" class="action-link detail-watch-btn"
             aria-pressed="${Boolean(s.is_default)}">${s.is_default ? "★ 已在自选" : "☆ 加入自选"}</button>
           <button type="button" id="sync-daily" class="action-link">刷新最新日线</button>
@@ -171,44 +415,28 @@ async function loadDetail(stockCode) {
       </div>
       <div class="detail-price-group">
         <span class="detail-price-label">最新收盘价</span>
-        <div class="detail-price ${pctClass(s.change_pct)}">${s.close.toFixed(2)}</div>
-        <span class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span>
+        <div id="detail-price" class="detail-price ${pctClass(s.change_pct)}">${s.close.toFixed(2)}</div>
+        <span id="detail-pct" class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span>
       </div>
     </section>
 
-    <section class="panel sentiment-panel" id="sentiment-panel">
+    <section class="sentiment-kpi-grid" id="sentiment-kpis" aria-label="利好与利空情绪指数">
+      <div class="kpi-card"><span class="card-label">利好指数</span><strong class="muted-text">计算中…</strong></div>
+      <div class="kpi-card"><span class="card-label">利空指数</span><strong class="muted-text">计算中…</strong></div>
+      <div class="kpi-card"><span class="card-label">综合情绪指数</span><strong class="muted-text">读取实时资讯中…</strong></div>
+    </section>
+
+    <section class="panel market-panel" id="market-panel"></section>
+
+    <section class="panel news-panel" id="news-panel">
       <div class="panel-header">
-        <h3>实时财经新闻与情感分析</h3>
-        <span class="panel-meta">正在拉取公开财经资讯并计算情绪指数…</span>
+        <h3>实时财经新闻</h3>
+        <span class="panel-meta">正在拉取公开财经资讯…</span>
       </div>
       <p class="empty">新闻加载中…</p>
     </section>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h3>最近 ${(data.history || []).length} 个交易日行情明细</h3>
-        <span class="panel-meta">单位：元 / 万手（历史不足 5/10 日均线显示 -）</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>日期</th>
-              <th class="num">开盘</th>
-              <th class="num">最高</th>
-              <th class="num">最低</th>
-              <th class="num">收盘</th>
-              <th class="num">成交量</th>
-              <th class="num">涨跌幅</th>
-              <th class="num">MA5</th>
-              <th class="num">MA10</th>
-            </tr>
-          </thead>
-          <tbody>${tableBody}</tbody>
-        </table>
-      </div>
-    </section>
   `;
+
   const notice = document.getElementById("sync-notice");
   const watchBtn = document.getElementById("toggle-watchlist");
   watchBtn.onclick = async () => {
@@ -235,14 +463,24 @@ async function loadDetail(stockCode) {
     refresh.textContent = "刷新中…";
     try {
       await request(`/api/stocks/${encodeURIComponent(stockCode)}/sync`, { force: true }, { method: "POST" });
-      await loadDetail(stockCode);
+      await loadDetail(stockCode, { reloadSentiment: false });
+      notice.textContent = "已刷新至最新交易日行情";
+      refresh.disabled = false;
+      refresh.textContent = "刷新最新日线";
     } catch (err) {
       notice.textContent = `刷新失败：${err.message}`;
       refresh.disabled = false;
       refresh.textContent = "刷新最新日线";
     }
   };
-  loadSentiment(stockCode, false);
+
+  renderMarketPanel(stockCode);
+  if (reloadSentiment) {
+    loadSentiment(stockCode, false);
+  } else if (state.sentiment) {
+    renderSentimentKpis(state.sentiment);
+    renderNewsPanel(stockCode);
+  }
 }
 
 function showError(message) {

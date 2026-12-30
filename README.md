@@ -28,14 +28,12 @@
 
 > **组名**：老实挣钱很枯燥吧
 
-| 姓名 | 学号 | 角色 | 负责部分 | 关键产出 |
-| :--- | :--- | :--- | :--- | :--- |
-| **郭沅森** | `202542084029` | 组长 / 架构与全栈核心开发 | 整体架构与目录规范统筹、数据库底座与自动建库、FastAPI 核心接口、双主题前端视觉界面、实时财经新闻情感分析接入与全链路验收 | 核心底座（`main.py`、`database.py`、`static/`）、`ml/sentiment.py`、`docs/sentiment_report.md`、`docs/api-contract.md`、自动化测试与团队统筹 |
-| **何东锴** | `202542084021` | 后端功能与建模数据工程 | 首页行情一键刷新前后端功能、第 5 天数据质量复核与特征工程、第 6 天中文分词与 TF-IDF 文本特征构建、功能验证文档 | `/api/stocks/refresh` 行情刷新与 `refresh_log`、`ml/` 复核与建模数据集（`train.csv`/`test.csv`）、文本特征（`segment_text.py`/`build_tfidf.py`/`data/text/`）、《功能验证运行截图.docx》 |
-| **王泽凯** | `202542084093` | 开源行情接入与全市场扩股 | AKShare 新浪公开日线接口接入、8 只真实 A 股前复权采集入库、全市场 5,585 只 A 股名录按需搜索、行情缓存与自选股 LRU 保护 | `import_quotes.py`、`data/stock_catalog.csv`、8 只种子股 `data/*_daily.csv`、`/api/catalog/search` + `/sync` + `/watchlist` 与 `tests/test_catalog_sync.py` |
-| **张国强** | `202542084044` | 数据清洗内核与质量加固 | 第 4 天数据清洗流水线与质量报告、共用日线清洗内核与单元测试、联调 Bug 修复（成交量单位/行业筛选/唯一约束/前端防并发重试） | `etl/quote_cleaner.py`、`etl/clean_pipeline.py`、`etl/build_report.py`、`tests/test_quote_cleaner.py`、`quality_report.md`、`data_dictionary.md` |
-
-> 注：以上为当前已完成与在研分工，后续进入机器学习建模、可视化与 Agent 阶段将继续同步更新。
+| 姓名 | 学号 | 角色 | 主要负责 |
+| :--- | :--- | :--- | :--- |
+| **郭沅森** | `202542084029` | 组长 / 架构与全栈开发 | 整体架构设计、核心前后端开发、K 线与新闻情绪可视化、代码验收统筹 |
+| **何东锴** | `202542084021` | 后端功能与数据工程 | 行情一键刷新、数据复核与特征数据集构建、金融词库整理与验证文档 |
+| **王泽凯** | `202542084093` | 数据采集与行情缓存 | 开源行情接口接入、全市场股票名录搜索、按需同步与自选缓存管理 |
+| **张国强** | `202542084044` | 数据清洗与质量保障 | 数据清洗流水线与共用清洗内核、质量报告与数据字典、联调修复 |
 
 ---
 
@@ -74,11 +72,9 @@
 │   ├── review_and_check.py             # 全量复核、问题清单生成、数据库对账与接口对账
 │   ├── features.py                     # 技术特征（ma5 / change_pct / volume_ratio / volatility_5）与次日标签
 │   ├── build_dataset.py                # 构建全量特征表与严格按日期无泄露切分的 train.csv / test.csv
-│   ├── segment_text.py                 # jieba 分词、自定义金融词库加载与去停用词（支持安全导入复用）
-│   ├── build_tfidf.py                  # 构建评论 TF-IDF 稀疏特征矩阵、词表与向量化转换器
-│   └── sentiment.py                    # 新浪公开个股新闻实时抓取缓存、金融词典情感打分与离线模型对比评估
-├── data/                               # 全市场名录 stock_catalog.csv、8 只种子股日线、raw/、clean/、model/、text/、issue_list.csv
-├── docs/                               # 全部项目文档（接口契约、数据字典、质量/复核/情感评估报告、功能验证截图）
+│   └── sentiment.py                    # 新浪公开个股新闻实时抓取缓存与金融词典情感分析引擎
+├── data/                               # 全市场名录 stock_catalog.csv、8 只种子股日线、raw/、clean/、model/、text/（词典与停用词）、issue_list.csv
+├── docs/                               # 全部项目文档（接口契约、数据字典、质量报告、复核报告、功能验证截图）
 ├── static/                             # 双主题前端页面（HTML / CSS / JS + 原生高分屏 K 线组件 + GET 重试防并发）
 ├── tests/                              # 单元测试与接口验证脚本
 │   ├── test_api.py                     # 12 项自动化接口验证脚本
@@ -93,7 +89,6 @@
 - 数据库字段字典：[docs/data_dictionary.md](./docs/data_dictionary.md)
 - 数据质量报告：[docs/quality_report.md](./docs/quality_report.md)
 - 数据复核报告：[docs/review_report.md](./docs/review_report.md)
-- 情感分析评估报告：[docs/sentiment_report.md](./docs/sentiment_report.md)
 
 ---
 
@@ -116,7 +111,7 @@
 | 阶段 | 时间 | 主要内容 | 阶段交付物 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **第一阶段** | 12.21 — 12.24 | 立项分工、环境搭建、前后端交互、8 只真实 A 股采集入库与一键刷新 | `README.md`、接口契约、可运行页面 + 接口 + MySQL 真实行情 | ✅ 已完成 |
-| **第二阶段** | 12.25 — 12.31 | ① 第 4–5 天：共用 120 日清洗内核、数据复核与无泄露 `train/test` 切分；<br>② **全市场股票按需扩展**（本地全量 A 股名录搜索 + 按需拉取 120 日行情落库缓存 + 临时股 LRU 淘汰与自选保护）；<br>③ **第 6–7 天：中文分词、TF-IDF、情感分析模型对比、实时公开新闻情绪面板与原生 K 线/明细互转可视化**；<br>④ 轻量趋势预测评估报告补充 | 质量/复核/情感评估报告、全市场按需入库、交互 K 线与实时新闻情绪界面 | 🔄 进行中（已完成①②③，待收尾④） |
+| **第二阶段** | 12.25 — 12.31 | ① 第 4–5 天：共用 120 日清洗内核、数据复核与无泄露 `train/test` 切分；<br>② **全市场股票按需扩展**（本地全量 A 股名录搜索 + 按需拉取 120 日行情落库缓存 + 临时股 LRU 淘汰与自选保护）；<br>③ **实时公开财经新闻情感分析、利好/利空指数快览与原生 K 线/明细互转可视化**；<br>④ 轻量趋势预测模型补充 | 质量/复核报告、全市场按需入库、交互 K 线与实时新闻情绪界面 | 🔄 进行中（已完成①②③，待收尾④） |
 | **第三阶段** | 01.04 — 01.08 | Agent 应用与股票项目整合实战（支持对任意已收录个股进行行情+情绪+预测复盘） | 股票分析系统 + 个股复盘 Agent 助手 | ⏳ 未开始 |
 | **第四阶段** | 01.11 — 01.14 | 系统自主完善、多股场景压力联调优化与全链路测试 | 完整可运行项目与全套文档 | ⏳ 未开始 |
 | **第五阶段** | 01.15 | 项目验收与现场答辩 | 答辩 PPT、现场演示与验收材料 | ⏳ 未开始 |
@@ -192,12 +187,10 @@ python import_quotes.py --update-catalog
 python etl/clean_pipeline.py
 python etl/build_report.py
 
-# 3. 第五至七天数据复核、建模数据集、TF-IDF 与情感分析对比评估
+# 3. 数据复核、建模数据集构建与单股实时新闻情感调试
 python ml/review_and_check.py --step all
 python ml/build_dataset.py --demo-split
-python ml/segment_text.py
-python ml/build_tfidf.py
-python ml/sentiment.py --report
+python ml/sentiment.py 600519
 
 # 4. 单元测试（内存 SQLite）与 12 项接口自动化验证（后者需先启动服务）
 python -m unittest discover -s tests -v

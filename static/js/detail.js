@@ -11,6 +11,132 @@ function formatVolume(value) {
   return (value / 1000000).toFixed(2) + " 万手";
 }
 
+const SENTIMENT_META = {
+  positive: { text: "利好", cls: "up" },
+  neutral: { text: "中性", cls: "flat" },
+  negative: { text: "利空", cls: "down" },
+};
+
+function summaryClass(summary) {
+  if (summary === "偏多") return "up";
+  if (summary === "偏空") return "down";
+  return "flat";
+}
+
+function safeExternalUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url) ? url : "";
+}
+
+function renderSentiment(stockCode, data) {
+  const panel = document.getElementById("sentiment-panel");
+  if (!panel) return;
+  const counts = data.counts || { positive: 0, neutral: 0, negative: 0 };
+  const total = data.total || 0;
+  const posPct = total ? Math.round((counts.positive / total) * 100) : 0;
+  const negPct = total ? Math.round((counts.negative / total) * 100) : 0;
+  const neuPct = total ? Math.max(0, 100 - posPct - negPct) : 100;
+  const metaText = data.fetched_at
+    ? `${data.cached ? "本地缓存" : "实时抓取"} · 更新于 ${data.fetched_at}`
+    : "暂未获取到最新资讯";
+
+  const keywordsHtml = (data.keywords || []).length
+    ? data.keywords.map((k) => `<span class="tag">${escapeHtml(k.word)} <em>${k.count}</em></span>`).join("")
+    : '<span class="muted-text">暂无高频热词</span>';
+
+  const newsHtml = (data.news || []).length
+    ? data.news.map((item) => {
+        const meta = SENTIMENT_META[item.label] || SENTIMENT_META.neutral;
+        const href = safeExternalUrl(item.url);
+        const titleNode = href
+          ? `<a class="news-title" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a>`
+          : `<span class="news-title">${escapeHtml(item.title)}</span>`;
+        const words = (item.matched_words || []).length
+          ? `<span class="news-hits">${item.matched_words.map((w) => `<code>${escapeHtml(w)}</code>`).join("")}</span>`
+          : "";
+        return `
+          <li class="news-item">
+            <span class="badge ${meta.cls} news-badge">${meta.text}</span>
+            <div class="news-main">${titleNode}${words}</div>
+            <div class="news-meta">
+              <span>${escapeHtml(item.source || "公开资讯")}</span>
+              <span>${escapeHtml(item.pub_time || "-")}</span>
+            </div>
+          </li>
+        `;
+      }).join("")
+    : '<li class="news-empty">暂未拉取到该股公开财经新闻</li>';
+
+  const noticeHtml = data.notice
+    ? `<div class="sentiment-notice" role="status">${escapeHtml(data.notice)}</div>`
+    : "";
+
+  panel.innerHTML = `
+    <div class="panel-header">
+      <div class="sentiment-head-left">
+        <h3>实时财经新闻与情感分析</h3>
+        <span class="panel-meta">${escapeHtml(metaText)}</span>
+      </div>
+      <button type="button" id="btn-refresh-news" class="action-link">刷新资讯</button>
+    </div>
+    <div class="sentiment-body">
+      ${noticeHtml}
+      <div class="sentiment-overview">
+        <div class="sentiment-score-box">
+          <span class="card-label">新闻情绪指数（0–100）</span>
+          <div class="sentiment-score-row">
+            <strong class="sentiment-score ${summaryClass(data.summary)}">${Number(data.score).toFixed(1)}</strong>
+            <span class="badge ${summaryClass(data.summary)}">${escapeHtml(data.summary || "中性")}</span>
+          </div>
+          <span class="muted-text">共分析 ${total} 条实时新闻 · 词典规则引擎</span>
+        </div>
+        <div class="sentiment-breakdown">
+          <div class="sentiment-bar" aria-label="利好中性利空占比">
+            <span class="bar-pos" style="width:${posPct}%"></span>
+            <span class="bar-neu" style="width:${neuPct}%"></span>
+            <span class="bar-neg" style="width:${negPct}%"></span>
+          </div>
+          <div class="sentiment-counts">
+            <span class="up">利好 ${counts.positive} 条（${posPct}%）</span>
+            <span class="flat">中性 ${counts.neutral} 条（${neuPct}%）</span>
+            <span class="down">利空 ${counts.negative} 条（${negPct}%）</span>
+          </div>
+          <div class="sentiment-keywords">${keywordsHtml}</div>
+        </div>
+      </div>
+      <ul class="news-list">${newsHtml}</ul>
+    </div>
+  `;
+
+  const btn = document.getElementById("btn-refresh-news");
+  if (btn) {
+    btn.onclick = () => loadSentiment(stockCode, true);
+  }
+}
+
+async function loadSentiment(stockCode, refresh = false) {
+  const panel = document.getElementById("sentiment-panel");
+  if (!panel) return;
+  const btn = document.getElementById("btn-refresh-news");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "刷新中…";
+  }
+  try {
+    const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}/sentiment`, { refresh });
+    renderSentiment(stockCode, data);
+  } catch (err) {
+    panel.innerHTML = `
+      <div class="panel-header">
+        <h3>实时财经新闻与情感分析</h3>
+        <button type="button" id="btn-refresh-news" class="action-link">重试</button>
+      </div>
+      <p class="error">新闻情绪加载失败：${escapeHtml(err.message)}</p>
+    `;
+    const retryBtn = document.getElementById("btn-refresh-news");
+    if (retryBtn) retryBtn.onclick = () => loadSentiment(stockCode, true);
+  }
+}
+
 async function loadDetail(stockCode) {
   const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days });
   const s = data.stock;
@@ -48,6 +174,14 @@ async function loadDetail(stockCode) {
         <div class="detail-price ${pctClass(s.change_pct)}">${s.close.toFixed(2)}</div>
         <span class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span>
       </div>
+    </section>
+
+    <section class="panel sentiment-panel" id="sentiment-panel">
+      <div class="panel-header">
+        <h3>实时财经新闻与情感分析</h3>
+        <span class="panel-meta">正在拉取公开财经资讯并计算情绪指数…</span>
+      </div>
+      <p class="empty">新闻加载中…</p>
     </section>
 
     <section class="panel">
@@ -108,6 +242,7 @@ async function loadDetail(stockCode) {
       refresh.textContent = "刷新最新日线";
     }
   };
+  loadSentiment(stockCode, false);
 }
 
 function showError(message) {

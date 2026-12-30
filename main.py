@@ -20,6 +20,7 @@ from import_quotes import (
     CATALOG_PATH, SEED_SYMBOLS, evict_temp_stocks, market_symbol_for,
     seed_from_local_csvs, sync_stock,
 )
+from ml.sentiment import get_stock_sentiment
 
 REFRESH_SLEEP_SECONDS = 2          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
@@ -391,6 +392,21 @@ def update_watchlist(update: WatchlistUpdate, symbol: str = Path(..., min_length
     return ok(row_to_dict(row), message="已加入自选" if update.is_default else "已取消自选")
 
 
+@app.get("/api/stocks/{symbol}/sentiment")
+def stock_sentiment(
+    symbol: str = Path(..., min_length=6, max_length=6, description="6 位股票代码"),
+    refresh: bool = Query(False, description="是否忽略本地缓存强制拉取最新公开财经新闻"),
+):
+    """按股票代码实时拉取公开财经新闻并返回情感分析结果（默认 6 小时 MySQL 缓存）。"""
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT symbol, name FROM stocks WHERE symbol = :symbol"), {"symbol": symbol}
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="股票不存在")
+    return ok(get_stock_sentiment(symbol, stock_name=row.name, force_refresh=refresh))
+
+
 @app.get("/api/stocks/{symbol}")
 def get_stock(
     symbol: str = Path(..., min_length=6, max_length=6, description="6 位股票代码"),
@@ -500,6 +516,7 @@ def delete_stock(
         if row is None:
             raise HTTPException(status_code=404, detail="股票不存在")
         deleted = row_to_dict(row)
+        conn.execute(text("DELETE FROM stock_news WHERE symbol = :symbol"), {"symbol": symbol})
         conn.execute(text("DELETE FROM daily_quotes WHERE symbol = :symbol"), {"symbol": symbol})
         conn.execute(text("DELETE FROM stocks WHERE symbol = :symbol"), {"symbol": symbol})
 

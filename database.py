@@ -74,6 +74,22 @@ CREATE TABLE IF NOT EXISTS refresh_log (
 ) {TABLE_OPTIONS}
 """
 
+# 表 4：个股实时新闻与情感分析缓存表（按股票代码 6 小时有效，淘汰临时股时联动清理）
+CREATE_NEWS_SQL = f"""
+CREATE TABLE IF NOT EXISTS stock_news (
+    id INTEGER PRIMARY KEY {AUTO_INCREMENT},
+    symbol VARCHAR(6) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    pub_time VARCHAR(32) NOT NULL,
+    source VARCHAR(40) NOT NULL,
+    url VARCHAR(500) NOT NULL,
+    sentiment_label VARCHAR(10) NOT NULL,
+    sentiment_score DECIMAL(5, 2) NOT NULL,
+    matched_words VARCHAR(255) NOT NULL DEFAULT '',
+    fetched_at DATETIME NOT NULL
+) {TABLE_OPTIONS}
+"""
+
 INSERT_STOCK_SQL = """
 INSERT INTO stocks (symbol, name, industry, close, change_pct)
 VALUES (:symbol, :name, :industry, :close, :change_pct)
@@ -84,6 +100,13 @@ INSERT INTO daily_quotes
     (symbol, trade_date, open, high, low, close, volume, change_pct)
 VALUES
     (:symbol, :trade_date, :open, :high, :low, :close, :volume, :change_pct)
+"""
+
+INSERT_NEWS_SQL = """
+INSERT INTO stock_news
+    (symbol, title, pub_time, source, url, sentiment_label, sentiment_score, matched_words, fetched_at)
+VALUES
+    (:symbol, :title, :pub_time, :source, :url, :sentiment_label, :sentiment_score, :matched_words, :fetched_at)
 """
 
 def ensure_database_exists():
@@ -127,6 +150,7 @@ def init_db():
             )
         conn.execute(text(CREATE_QUOTES_SQL))
         conn.execute(text(CREATE_REFRESH_LOG_SQL))
+        conn.execute(text(CREATE_NEWS_SQL))
 
 
 if __name__ == "__main__":

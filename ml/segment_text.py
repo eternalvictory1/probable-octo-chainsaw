@@ -34,7 +34,8 @@ def _ensure_ready() -> set[str]:
     if not _DICT_LOADED:
         user_dict = TEXT_DIR / "user_dict.txt"
         if user_dict.exists():
-            jieba.load_userdict(str(user_dict))
+            with open(user_dict, "rb") as dict_file:
+                jieba.load_userdict(dict_file)
         _DICT_LOADED = True
     return _STOPWORDS
 

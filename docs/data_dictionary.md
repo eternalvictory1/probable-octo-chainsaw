@@ -1,6 +1,6 @@
 # 数据字典
 
-数据库中的四张核心表结构、字段含义与真实数据示例。
+数据库中的五张核心表结构、字段含义与真实数据示例。
 
 ## stocks（股票基本信息 + 最新行情）
 
@@ -43,3 +43,16 @@
 | refreshed_at | DATETIME | 刷新完成时间（用于每日一次限制） | 2026-12-26 20:07:00 |
 | total / success / failed | INTEGER | 本次刷新总股数 / 成功数 / 失败数 | 8 / 8 / 0 |
 | detail | VARCHAR(2000) | 逐只股票刷新明细 JSON | [{"symbol":"600519","ok":true}] |
+
+## stock_news（个股实时新闻与情感分析缓存表）
+
+| 字段 | 类型 | 含义 | 示例 |
+| --- | --- | --- | --- |
+| id | INTEGER PK 自增 | 新闻记录编号 | 1 |
+| symbol | VARCHAR(6) | 6 位股票代码（LRU 淘汰或删股时联动清理） | 600519 |
+| title | VARCHAR(255) | 新闻标题 | 贵州茅台：深化渠道市场化转型 |
+| pub_time / source | VARCHAR | 新闻发布时间、资讯来源（新浪财经 / 新浪研报） | 2026-12-30 19:25 / 新浪研报 |
+| url | VARCHAR(500) | 公开新闻原文链接（仅允许 http/https） | https://finance.sina.com.cn/... |
+| sentiment_label / sentiment_score | VARCHAR / DECIMAL | 情感极性（positive/neutral/negative）与分值（-1.0~1.0） | positive / 1.00 |
+| matched_words | VARCHAR(255) | 命中的金融情感关键词（逗号分隔） | +深化,+强化,+激励 |
+| fetched_at | DATETIME | 抓取缓存时间（默认 6 小时有效） | 2026-12-30 21:45:00 |

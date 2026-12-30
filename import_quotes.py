@@ -119,6 +119,7 @@ def evict_temp_stocks(max_temp=None):
             return []
         removed = symbols[:len(symbols) - max(0, limit)]
         for statement in (
+            "DELETE FROM stock_news WHERE symbol IN :symbols",
             "DELETE FROM daily_quotes WHERE symbol IN :symbols",
             "DELETE FROM stocks WHERE is_default = 0 AND symbol IN :symbols",
         ):

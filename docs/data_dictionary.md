@@ -11,6 +11,8 @@
 | industry | VARCHAR(20) | 所属行业 | 白酒 |
 | close | DECIMAL(10, 2) | 最新交易日收盘价（元，前复权） | 1531.49 |
 | change_pct | DECIMAL(6, 2) | 最新交易日涨跌幅（%） | 0.31 |
+| is_default | INTEGER | 是否为常驻自选股（1=常驻免于淘汰，0=临时缓存股） | 1 |
+| last_viewed_at | DATETIME | 最近搜索或访问时间（用于临时股 LRU 淘汰） | 2026-12-29 23:45:00 |
 
 ## daily_quotes（每日行情）
 
@@ -33,7 +35,7 @@
 | avg_close | DECIMAL | 当月平均收盘价（元） | 1499.23 |
 | total_volume | BIGINT | 当月累计成交量（股） | 64760944 |
 
-## refresh_log（全库行情刷新日志表）
+## refresh_log（自选行情刷新日志表）
 
 | 字段 | 类型 | 含义 | 示例 |
 | --- | --- | --- | --- |

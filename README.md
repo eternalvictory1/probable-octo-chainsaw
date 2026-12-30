@@ -16,7 +16,7 @@
 
 ## 一、项目简介
 
-本项目以**股票分析系统**为实践主线，围绕「**前后端交互 → 数据采集 → 清洗入库 → 机器学习 → Agent 应用**」完整技术链条，构建集行情查询、技术指标可视化、新闻情绪分析、趋势预测与智能复盘问答于一体的数据分析应用。
+本项目以**股票分析系统**为实践主线，围绕「**前后端交互 → 数据采集 → 清洗入库 → 机器学习 → Agent 应用**」完整技术链条，构建集行情查询、全市场按需收录、技术指标可视化、新闻情绪分析、趋势预测与智能复盘问答于一体的数据分析应用。
 
 - **所属院校**：集美大学诚毅学院
 - **小组名称**：老实挣钱很枯燥吧
@@ -30,8 +30,8 @@
 
 | 姓名 | 学号 | 角色 | 负责部分 | 关键产出 |
 | :--- | :--- | :--- | :--- | :--- |
-| **郭沅森** | `202542084029` | 组长 / 架构与全栈核心开发 | 整体架构与目录规范统筹、数据库底座与自动建库、FastAPI 核心接口、双主题前端视觉界面、分支整合与回归验收 | `stock_system/` 核心底座（`main.py`、`database.py`、`static/`）、接口契约 `docs/api-contract.md`、自动化测试与团队统筹方案 |
-| **何东锴** | `202542084021` | 后端功能与建模数据工程 | 首页全库行情一键刷新前后端功能、第 5 天数据质量复核与特征工程、训练/测试集时间切分、功能验证文档 | `/api/stocks/refresh` 全库刷新与 `refresh_log`、`ml/` 复核与特征数据集（`train.csv`/`test.csv`/`review_report.md`）、《功能验证运行截图.docx》 |
+| **郭沅森** | `202542084029` | 组长 / 架构与全栈核心开发 | 整体架构与目录规范统筹、数据库底座与自动建库、FastAPI 核心接口、双主题前端视觉界面、分支整合与回归验收 | 核心底座（`main.py`、`database.py`、`static/`）、接口契约 `docs/api-contract.md`、自动化测试与团队统筹方案 |
+| **何东锴** | `202542084021` | 后端功能与建模数据工程 | 首页行情一键刷新前后端功能、第 5 天数据质量复核与特征工程、训练/测试集时间切分、功能验证文档 | `/api/stocks/refresh` 行情刷新与 `refresh_log`、`ml/` 复核与特征数据集（`train.csv`/`test.csv`/`review_report.md`）、《功能验证运行截图.docx》 |
 | **王泽凯** | `202542084093` | 开源行情接入与全市场扩股 | AKShare 新浪公开日线接口接入、8 只真实 A 股前复权采集入库、全市场 5,585 只 A 股名录按需搜索、行情缓存与自选股 LRU 保护 | `import_quotes.py`、`data/stock_catalog.csv`、8 只种子股 `data/*_daily.csv`、`/api/catalog/search` + `/sync` + `/watchlist` 与 `tests/test_catalog_sync.py` |
 | **张国强** | `202542084044` | 数据清洗内核与质量加固 | 第 4 天数据清洗流水线与质量报告、共用日线清洗内核与单元测试、联调 Bug 修复（成交量单位/行业筛选/唯一约束/前端防并发重试） | `etl/quote_cleaner.py`、`etl/clean_pipeline.py`、`etl/build_report.py`、`tests/test_quote_cleaner.py`、`quality_report.md`、`data_dictionary.md` |
 
@@ -39,19 +39,60 @@
 
 ---
 
-## 三、计划功能
+## 三、核心功能与数据口径
 
-1. **股票列表与全市场按需收录**：默认展示多行业精选自选股，支持按行业筛选、关键词搜索、涨跌幅排序与分页；已接入**本地 5,585 只 A 股全量名录毫秒联想 + 按需调公开 API 拉取近 120 日行情入库缓存 + 临时股 LRU 自动淘汰与一键自选保护**（同花顺/东方财富模式），突破初始 8 只股票限制，为后续数据分析与复盘提供任意标的。
-2. **个股详情**：展示个股基本信息、最近 30 个交易日日线行情，以及 `MA5` / `MA10` 均线（预读补齐首日均线）与走势图表。
-3. **市场统计**：汇总市场股票总数、上涨/下跌/平盘家数、平均涨跌幅及各行业分组统计，并驱动首页行业筛选动态更新。
-4. **数据分析与建模**：
-   - 基于公开财经新闻的中文分词（`jieba`）与情感分析，构建个股情绪指数；
-   - 基于历史行情与技术指标的回归/分类趋势预测模型及评估报告（支持对任意已收录个股进行分析）。
-5. **个股复盘问答助手（Agent）**：结合个股历史行情、新闻情绪与模型预测结果，以自然语言形式回答用户复盘提问并给出依据。
+### 1. 已上线功能
+- **全市场按需搜索与自选管理**：首页默认展示常驻自选股（初始 8 只多行业种子股），可切换「全部已收录」查看临时缓存股；搜索框基于本地 5,585 只沪深京 A 股名录 `data/stock_catalog.csv` 离线毫秒联想（兼容全角/半角与大小写），首次选中未收录个股时自动调用公开接口拉取近 120 日行情写入 MySQL（不写临时 CSV），再次查询秒级命中缓存；临时股默认上限 30 只（可通过环境变量 `MAX_TEMP_STOCKS` 调整），超限按最近最少使用（LRU）顺序自动清理，点选 ☆ 加入常驻自选后免于淘汰。
+- **列表筛选、排序与双主题看板**：支持按行业筛选（动态同步库内行业）、关键词搜索、涨跌幅升降序点击切换、分页浏览、浅色/暗夜双主题无闪烁切换，以及首页「更新数据」一键刷新自选股最新日线。
+- **个股详情与技术均线**：展示个股基本信息、最近 30 个交易日行情、预读补齐首日的 `MA5` / `MA10` 均线，支持在详情页单独点击「刷新最新日线」。
+- **市场统计与数据质量体系**：实时汇总市场涨跌平家数、平均/极值涨跌幅及各行业均值；配套完整 ETL 清洗流水线、8 项数据复核规则、库表/接口对账脚本与无未来泄露的 `train.csv` / `test.csv`。
+
+### 2. 统一行情口径
+- **数据源**：通过 AKShare 新浪财经公开日线接口 `stock_zh_a_hist_sina` 采集前复权（`qfq`）日线，价格单位为元，成交量单位为股（前端换算万手除以 `1,000,000`）。
+- **120 日窗口规则**：8 只种子股原始 CSV（`data/*_daily.csv`）保留近 180 自然日完整交易日；Web 入库与离线 ETL 统一调用 `etl/quote_cleaner.py`，先基于全量原始数据算出真实涨跌幅，再截取每股最近 **120 个交易日**（少于 90 日拒绝入库），保证窗口首日涨跌幅真实且库表一致。
+
+### 3. 后续计划功能
+- **数据分析与建模**：基于公开财经新闻的 `jieba` 分词与情感分析；基于历史行情与技术指标的趋势预测模型、评估报告与前端图表可视化。
+- **个股复盘问答助手（Agent）**：结合个股历史行情、新闻情绪与模型预测结果，以自然语言回答用户复盘提问并给出依据。
 
 ---
 
-## 四、技术栈
+## 四、项目目录结构
+
+```text
+.
+├── README.md                           # 项目说明、分工、进度与使用手册（本文件）
+├── database.py                         # 数据库自动建库建表与老表字段平滑升级（stocks / daily_quotes / refresh_log）
+├── main.py                             # FastAPI 后端服务（CRUD、全市场联想、按需同步、自选、均线、统计与静态托管）
+├── import_quotes.py                    # 新浪前复权日线采集、全市场名录更新、断网回退与 LRU 淘汰管理
+├── etl/                                # 数据清洗、按月汇总与报告生成模块
+│   ├── quote_cleaner.py                # Web 与离线 ETL 共用的日线清洗内核（先算涨跌幅再截最新 120 日）
+│   ├── clean_pipeline.py               # 探查 / 清洗行情 / 清洗名单 / 按月汇总 / 安全写入 monthly_summary
+│   └── build_report.py                 # 自动生成 docs/quality_report.md 与 docs/data_dictionary.md
+├── ml/                                 # 数据复核、特征工程与建模数据集模块
+│   ├── quality_rules.py                # 8 条数据复核规则 + 涨跌停 / IQR 异常值检测
+│   ├── review_and_check.py             # 全量复核、问题清单生成、数据库对账与接口对账
+│   ├── features.py                     # 技术特征（ma5 / change_pct / volume_ratio / volatility_5）与次日标签
+│   └── build_dataset.py                # 构建全量特征表与严格按日期无泄露切分的 train.csv / test.csv
+├── data/                               # 全市场名录 stock_catalog.csv、8 只种子股日线、raw/、clean/、model/、issue_list.csv
+├── docs/                               # 全部项目文档（接口契约、数据字典、质量报告、复核报告、功能验证截图）
+├── static/                             # 双主题前端页面（HTML / CSS / JS + GET 重试与竞态锁）
+├── tests/                              # 单元测试与接口验证脚本
+│   ├── test_api.py                     # 12 项自动化接口验证脚本
+│   ├── test_catalog_sync.py            # 名录联想、按需同步、自选与 LRU 离线回归测试
+│   └── test_quote_cleaner.py           # 共用日线清洗内核单元测试
+└── assets/                             # README 展示图片资源
+```
+
+核心文档直达：
+- 前后端接口契约：[docs/api-contract.md](./docs/api-contract.md)
+- 数据库字段字典：[docs/data_dictionary.md](./docs/data_dictionary.md)
+- 数据质量报告：[docs/quality_report.md](./docs/quality_report.md)
+- 数据复核报告：[docs/review_report.md](./docs/review_report.md)
+
+---
+
+## 五、技术栈
 
 | 模块 | 主要技术 / 工具 |
 | :--- | :--- |
@@ -65,7 +106,7 @@
 
 ---
 
-## 五、项目进度安排
+## 六、项目进度安排
 
 | 阶段 | 时间 | 主要内容 | 阶段交付物 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -77,28 +118,29 @@
 
 ---
 
-## 六、核心接口概览
+## 七、核心接口概览
 
-核心遵循 RESTful 接口规范，详细字段定义见 `docs/api-contract.md`：
+核心遵循 RESTful 接口规范，详细字段定义与错误码见 [docs/api-contract.md](./docs/api-contract.md)：
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/stocks` | 获取股票列表（支持 `industry`、`keyword`、`only_default`、`order`、`page`、`page_size`） |
-| `GET` | `/api/catalog/search` | 本地全市场 A 股名录联想检索（标注已收录与自选状态） |
+| `GET` | `/api/catalog/search` | 本地全市场 A 股名录联想检索（兼容全角/半角，标注已收录与自选状态） |
 | `POST` | `/api/stocks/{symbol}/sync` | 按需从公开接口同步单只股票近 120 日行情入库（命中缓存不联网，超限自动 LRU 清理） |
 | `PATCH` | `/api/stocks/{symbol}/watchlist` | 加入或取消常驻自选股（常驻股免于 LRU 淘汰） |
-| `GET` | `/api/stocks/{symbol}` | 获取指定股票详情及历史行情数据（6 位字符串代码） |
-| `GET` | `/api/stats` | 获取市场整体统计数据（上涨/下跌家数、平均涨跌幅等） |
-| `POST` | `/api/stocks` | 新增股票记录（Pydantic 参数校验与重复代码冲突处理） |
+| `GET` | `/api/stocks/{symbol}` | 获取指定股票详情及最近 10–60 个交易日行情（含预读 `MA5` / `MA10`） |
+| `GET` | `/api/stats` | 获取市场整体统计数据（涨跌平家数、平均/极值涨跌幅及各行业汇总） |
+| `POST` | `/api/stocks/refresh` | 一键刷新常驻自选股最新日线（默认每日限成功一次） |
+| `POST` / `PUT` / `DELETE` | `/api/stocks` | 股票记录完整增删改接口（Pydantic 参数校验与冲突处理） |
 
 ---
 
-## 七、快速开始
+## 八、快速开始与常用命令
 
 ### 1. 环境准备
 
 - 安装 **Python 3.10 以上**及 **MySQL 8.0**
-- 克隆本仓库并进入项目目录：
+- 克隆本仓库并进入项目根目录：
 
 ```bash
 git clone https://github.com/eternalvictory1/probable-octo-chainsaw.git
@@ -114,28 +156,51 @@ python -m venv .venv
 
 # 安装依赖
 pip install pandas numpy scikit-learn jieba fastapi uvicorn requests beautifulsoup4 sqlalchemy pymysql akshare python-dotenv openai
-# 或使用依赖清单安装
-# pip install -r requirements.txt
 ```
 
 ### 3. 启动后端服务
+
+在项目根目录直接运行：
 
 ```bash
 uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-启动成功后可在浏览器访问：
+> 服务启动时会自动检测并创建 `stock` 数据库及核心表（老表自动补列平滑升级）；若股票表为空会自动从本地 `data/*_daily.csv` 离线导入 8 只种子股。
+
+启动成功后访问：
+- 前端行情看板：`http://127.0.0.1:8000/`
 - 交互式接口文档（Swagger UI）：`http://127.0.0.1:8000/docs`
-- 股票列表接口：`http://127.0.0.1:8000/api/stocks`
-- 市场统计接口：`http://127.0.0.1:8000/api/stats`
+
+### 4. 常用脚本与测试命令
+
+以下命令均在项目根目录执行：
+
+```bash
+# 1. 同步 8 只种子股日线（断网自动回退本地 CSV；加 --offline 纯离线导入；加 --update-catalog 更新全市场名录）
+python import_quotes.py
+python import_quotes.py --offline
+python import_quotes.py --update-catalog
+
+# 2. 数据清洗、按月汇总（仅更新 monthly_summary，不清空正式行情表）与报告生成
+python etl/clean_pipeline.py
+python etl/build_report.py
+
+# 3. 第五天数据复核、数据库/接口对账与建模数据集构建（基准训练集仅取当前自选股，不受临时搜索干扰）
+python ml/review_and_check.py --step all
+python ml/build_dataset.py --demo-split
+
+# 4. 单元测试（内存 SQLite）与 12 项接口自动化验证（后者需先启动服务）
+python -m unittest discover -s tests -v
+python tests/test_api.py
+```
 
 ---
 
-## 八、数据来源与合规说明
+## 九、数据来源与合规说明
 
 1. **数据来源**：本项目真实行情与资讯数据来源于 **AKShare**（及 **BaoStock / Tushare** 等开源公开财经接口）所提供的公开日线行情与公开财经新闻。
-2. **模拟数据说明**：第一阶段（接口设计与页面联调初期）采用教学编造的模拟数据，不对应任何真实上市公司或真实交易行情。
-3. **合规承诺**：
+2. **合规承诺**：
    - 仅采集公开、合法的数据，严格遵守目标站点 `robots.txt` 协议并控制请求频率；
    - 不采集、不存储任何个人隐私或敏感信息，所有对外展示内容严格脱敏；
    - 本项目所有数据、预测模型及 Agent 回答仅用于**高校课程实训与学习研究**，不构成任何投资建议；
@@ -143,8 +208,8 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 ---
 
-## 九、团队协作规范
+## 十、团队协作规范
 
 - **每日站会**：每天 5 分钟同步进度（昨天完成了什么、今天做什么、卡点在哪里）。
-- **契约先行**：前后端对齐 `docs/api-contract.md` 后并行开发，减少联调返工。
+- **契约先行**：前后端对齐 [docs/api-contract.md](./docs/api-contract.md) 后并行开发，减少联调返工。
 - **Git 提交**：每日至少提交一次代码，Commit 信息清晰描述改动内容。

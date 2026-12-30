@@ -4,7 +4,7 @@
 - data/issue_list.csv    问题清单
 - docs/review_report.md  数据复核报告
 
-用法（在 stock_system 或 ml 目录下均可运行）：
+用法（在项目根目录或 ml 目录下均可运行）：
     python ml/review_and_check.py --step all
     python ml/review_and_check.py --step review|issues|db|api
 """

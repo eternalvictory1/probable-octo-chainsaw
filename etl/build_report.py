@@ -4,7 +4,7 @@
 - docs/quality_report.md
 - docs/data_dictionary.md
 
-用法（在 stock_system 或 etl 目录下均可运行）：
+用法（在项目根目录或 etl 目录下均可运行）：
     python etl/build_report.py
 """
 import sys
@@ -128,6 +128,8 @@ def build_reports() -> None:
             ("industry", "VARCHAR(20)", "所属行业", str(sample_stock["industry"])),
             ("close", "DECIMAL(10, 2)", "最新交易日收盘价（元，前复权）", f"{sample_quote['close']:.2f}"),
             ("change_pct", "DECIMAL(6, 2)", "最新交易日涨跌幅（%）", f"{sample_quote['change_pct']:.2f}"),
+            ("is_default", "INTEGER", "是否为常驻自选股（1=常驻免于淘汰，0=临时缓存股）", "1"),
+            ("last_viewed_at", "DATETIME", "最近搜索或访问时间（用于临时股 LRU 淘汰）", "2026-12-29 23:45:00"),
         ],
         "daily_quotes（每日行情）": [
             ("id", "INTEGER PK 自增", "自增行号", "1"),
@@ -149,7 +151,7 @@ def build_reports() -> None:
             ("avg_close", "DECIMAL", "当月平均收盘价（元）", f"{sample_monthly['avg_close']:.2f}"),
             ("total_volume", "BIGINT", "当月累计成交量（股）", str(int(sample_monthly["total_volume"]))),
         ],
-        "refresh_log（全库行情刷新日志表）": [
+        "refresh_log（自选行情刷新日志表）": [
             ("id", "INTEGER PK 自增", "刷新记录编号", "1"),
             ("refreshed_at", "DATETIME", "刷新完成时间（用于每日一次限制）", "2026-12-26 20:07:00"),
             ("total / success / failed", "INTEGER", "本次刷新总股数 / 成功数 / 失败数", "8 / 8 / 0"),

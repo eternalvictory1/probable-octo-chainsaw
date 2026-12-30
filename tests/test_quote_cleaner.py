@@ -1,4 +1,4 @@
-"""离线清洗回归测试。在 stock_system 下运行：python -m unittest discover -s tests -v"""
+"""离线清洗回归测试。在项目根目录下运行：python -m unittest discover -s tests -v"""
 import sys
 import unittest
 from pathlib import Path

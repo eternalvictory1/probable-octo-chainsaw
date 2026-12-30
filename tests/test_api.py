@@ -1,7 +1,7 @@
 """综合接口自动化验证脚本（整合 Day 1 CRUD 与 Day 2 数据库接口）
 
 使用方式：
-1. 先在 stock_system 目录下启动服务：
+1. 先在项目根目录下启动服务：
    uvicorn main:app --reload --host 127.0.0.1 --port 8000
 2. 再新开终端运行本脚本：
    python tests/test_api.py

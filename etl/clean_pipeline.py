@@ -9,7 +9,7 @@
    → data/clean/quotes_clean.csv & data/clean/monthly_summary.csv
 6. load_monthly_summary：安全写入 MySQL monthly_summary 汇总表（绝不清空 stocks / daily_quotes）
 
-用法（在 stock_system 或 etl 目录下均可运行）：
+用法（在项目根目录或 etl 目录下均可运行）：
     python etl/clean_pipeline.py              # 执行完整离线清洗 + 汇总入库
     python etl/clean_pipeline.py --fetch      # 先在线拉取最新行情，再执行清洗入库
     python etl/clean_pipeline.py --step inspect

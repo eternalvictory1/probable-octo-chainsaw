@@ -5,7 +5,7 @@
 - train.csv            训练集（较早交易日，80%）
 - test.csv             测试集（较晚交易日，20%，严格按日期切分无未来数据泄露）
 
-用法（在 stock_system 或 ml 目录下均可运行）：
+用法（在项目根目录或 ml 目录下均可运行）：
     python ml/build_dataset.py
     python ml/build_dataset.py --demo-split
 """

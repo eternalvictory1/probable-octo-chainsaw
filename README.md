@@ -31,7 +31,7 @@
 | 姓名 | 学号 | 角色 | 负责部分 | 关键产出 |
 | :--- | :--- | :--- | :--- | :--- |
 | **郭沅森** | `202542084029` | 组长 / 架构与全栈核心开发 | 整体架构与目录规范统筹、数据库底座与自动建库、FastAPI 核心接口、双主题前端视觉界面、分支整合与回归验收 | 核心底座（`main.py`、`database.py`、`static/`）、接口契约 `docs/api-contract.md`、自动化测试与团队统筹方案 |
-| **何东锴** | `202542084021` | 后端功能与建模数据工程 | 首页行情一键刷新前后端功能、第 5 天数据质量复核与特征工程、训练/测试集时间切分、功能验证文档 | `/api/stocks/refresh` 行情刷新与 `refresh_log`、`ml/` 复核与特征数据集（`train.csv`/`test.csv`/`review_report.md`）、《功能验证运行截图.docx》 |
+| **何东锴** | `202542084021` | 后端功能与建模数据工程 | 首页行情一键刷新前后端功能、第 5 天数据质量复核与特征工程、第 6 天中文分词与 TF-IDF 文本特征构建、功能验证文档 | `/api/stocks/refresh` 行情刷新与 `refresh_log`、`ml/` 复核与建模数据集（`train.csv`/`test.csv`）、文本特征（`segment_text.py`/`build_tfidf.py`/`data/text/`）、《功能验证运行截图.docx》 |
 | **王泽凯** | `202542084093` | 开源行情接入与全市场扩股 | AKShare 新浪公开日线接口接入、8 只真实 A 股前复权采集入库、全市场 5,585 只 A 股名录按需搜索、行情缓存与自选股 LRU 保护 | `import_quotes.py`、`data/stock_catalog.csv`、8 只种子股 `data/*_daily.csv`、`/api/catalog/search` + `/sync` + `/watchlist` 与 `tests/test_catalog_sync.py` |
 | **张国强** | `202542084044` | 数据清洗内核与质量加固 | 第 4 天数据清洗流水线与质量报告、共用日线清洗内核与单元测试、联调 Bug 修复（成交量单位/行业筛选/唯一约束/前端防并发重试） | `etl/quote_cleaner.py`、`etl/clean_pipeline.py`、`etl/build_report.py`、`tests/test_quote_cleaner.py`、`quality_report.md`、`data_dictionary.md` |
 
@@ -69,12 +69,14 @@
 │   ├── quote_cleaner.py                # Web 与离线 ETL 共用的日线清洗内核（先算涨跌幅再截最新 120 日）
 │   ├── clean_pipeline.py               # 探查 / 清洗行情 / 清洗名单 / 按月汇总 / 安全写入 monthly_summary
 │   └── build_report.py                 # 自动生成 docs/quality_report.md 与 docs/data_dictionary.md
-├── ml/                                 # 数据复核、特征工程与建模数据集模块
+├── ml/                                 # 数据复核、特征工程、建模数据集与文本特征模块
 │   ├── quality_rules.py                # 8 条数据复核规则 + 涨跌停 / IQR 异常值检测
 │   ├── review_and_check.py             # 全量复核、问题清单生成、数据库对账与接口对账
 │   ├── features.py                     # 技术特征（ma5 / change_pct / volume_ratio / volatility_5）与次日标签
-│   └── build_dataset.py                # 构建全量特征表与严格按日期无泄露切分的 train.csv / test.csv
-├── data/                               # 全市场名录 stock_catalog.csv、8 只种子股日线、raw/、clean/、model/、issue_list.csv
+│   ├── build_dataset.py                # 构建全量特征表与严格按日期无泄露切分的 train.csv / test.csv
+│   ├── segment_text.py                 # jieba 分词、自定义金融词库加载与去停用词（支持安全导入复用）
+│   └── build_tfidf.py                  # 构建评论 TF-IDF 稀疏特征矩阵、词表与向量化转换器
+├── data/                               # 全市场名录 stock_catalog.csv、8 只种子股日线、raw/、clean/、model/、text/、issue_list.csv
 ├── docs/                               # 全部项目文档（接口契约、数据字典、质量报告、复核报告、功能验证截图）
 ├── static/                             # 双主题前端页面（HTML / CSS / JS + GET 重试与竞态锁）
 ├── tests/                              # 单元测试与接口验证脚本
@@ -186,9 +188,11 @@ python import_quotes.py --update-catalog
 python etl/clean_pipeline.py
 python etl/build_report.py
 
-# 3. 第五天数据复核、数据库/接口对账与建模数据集构建（基准训练集仅取当前自选股，不受临时搜索干扰）
+# 3. 第五、六天数据复核、建模数据集与 TF-IDF 文本特征构建（基准训练集仅取当前自选股）
 python ml/review_and_check.py --step all
 python ml/build_dataset.py --demo-split
+python ml/segment_text.py
+python ml/build_tfidf.py
 
 # 4. 单元测试（内存 SQLite）与 12 项接口自动化验证（后者需先启动服务）
 python -m unittest discover -s tests -v

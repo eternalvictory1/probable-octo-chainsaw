@@ -371,24 +371,29 @@ main {
   color: var(--text-muted);
 }
 
-/* ==================== 筛选工具栏 ==================== */
-.filter {
+/* ==================== 全局快捷搜索栏 ==================== */
+.global-search {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
 }
 
-.filter input,
-.filter select {
-  height: 38px;
-  padding: 0 12px;
+.stock-search {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.global-search input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
   font-size: 14px;
   color: var(--text);
   background: var(--surface-subtle);
@@ -398,54 +403,40 @@ main {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.stock-search {
-  position: relative;
-  flex: 1 1 340px;
-  min-width: 0;
-}
-
-.filter input {
-  width: 100%;
-}
-
-.filter select {
-  min-width: 140px;
-  cursor: pointer;
-}
-
-.filter input:focus,
-.filter select:focus {
+.global-search input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.filter > button {
-  height: 38px;
-  padding: 0 20px;
+.search-go-btn {
+  height: 40px;
+  padding: 0 18px;
   font-size: 14px;
   font-weight: 600;
+  font-family: inherit;
   color: #fff;
   background: var(--accent);
   border: none;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.2s ease, transform 0.15s ease;
 }
 
-.filter > button:hover {
+.search-go-btn:hover {
   background: var(--accent-hover);
   transform: translateY(-1px);
 }
 
-.filter > button:active {
+.search-go-btn:active {
   transform: translateY(0);
 }
 
 #suggestions {
   position: absolute;
-  z-index: 5;
+  z-index: 20;
   inset: calc(100% + 6px) 0 auto;
-  max-height: min(45vh, 380px);
+  max-height: min(46vh, 380px);
   overflow-y: auto;
   padding: 4px;
   background: var(--surface);
@@ -454,23 +445,170 @@ main {
   box-shadow: var(--shadow-hover);
 }
 
-#suggestions button {
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.suggest-row:hover,
+.suggest-row.is-active {
+  background: var(--surface-hover);
+}
+
+.suggest-main {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
   grid-template-columns: auto 1fr auto auto;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  padding: 10px;
+  padding: 9px 10px;
   text-align: left;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
-  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
 
-#suggestions strong { color: var(--text); }
-#suggestions button:hover, #suggestions button:focus-visible { background: var(--surface-hover); }
+.suggest-main strong {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggest-ind {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.suggest-star {
+  flex-shrink: 0;
+  padding: 4px 10px;
+}
+
+/* ==================== 行情工作台 Tabs、行业胶囊与概览条 ==================== */
+.board-top {
+  flex-wrap: wrap;
+  padding: 12px 18px;
+}
+
+.scope-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.scope-tab:hover {
+  color: var(--text);
+}
+
+.scope-tab.active {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.scope-tab.active .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.stats-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.industry-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stock-row {
+  cursor: pointer;
+}
+
+.ops-col {
+  text-align: right;
+  width: 1%;
+}
+
+.empty-guided {
+  padding: 36px 16px;
+}
+
+.empty-guided p {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
 
 #search-notice:not(:empty), #sync-notice:not(:empty) {
   margin: 8px 0 16px;
@@ -1257,11 +1395,14 @@ footer.site-footer {
 
 /* ==================== 响应式适配 ==================== */
 @media (max-width: 768px) {
-  .stock-search { flex-basis: 100%; }
-  .filter select { flex: 1; min-width: 0; padding: 0 4px; }
-  .filter > button, .pagination button { padding-inline: 8px; }
-  #suggestions button { gap: 6px; padding: 8px 4px; }
-  #suggestions .tag { padding-inline: 5px; }
+  .global-search { padding: 10px; }
+  .search-go-btn { padding: 0 12px; font-size: 13px; }
+  .suggest-main { gap: 6px; padding: 8px 6px; }
+  .suggest-ind { display: none; }
+  .scope-tabs { width: 100%; }
+  .scope-tab { flex: 1; justify-content: center; padding: 7px 8px; font-size: 12.5px; }
+  .board-top, .board-toolbar { padding: 10px 14px; }
+  .pagination button { padding-inline: 8px; }
   .pagination:not([hidden]) { gap: 6px; }
 
   .stats {

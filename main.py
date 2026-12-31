@@ -200,14 +200,26 @@ def list_stocks(
     industry: str | None = None,
     keyword: str | None = None,
     order: str = Query("desc", pattern="^(asc|desc)$", description="涨跌幅排序：desc 从高到低 / asc 从低到高"),
+    sort: str = Query("change_pct", pattern="^(change_pct|recent)$", description="排序方式：change_pct 涨跌幅 / recent 最近浏览"),
     page: int = Query(1, ge=1, description="页码，从 1 开始"),
     page_size: int = Query(10, ge=1, le=100, description="每页条数"),
     only_default: bool = False,
+    scope: str | None = Query(
+        None,
+        pattern="^(watchlist|featured|recent|all)$",
+        description="分组视图：watchlist 我的自选 / featured 热门精选 / recent 最近浏览 / all 全部已收录",
+    ),
 ):
-    """分页查询股票列表，支持按行业精确筛选、按名称/代码模糊搜索及按涨跌幅稳定排序。"""
+    """分页查询股票列表，支持分组视图、按行业精确筛选、模糊搜索及涨跌幅/最近浏览排序。"""
     conditions, params = [], {}
-    if only_default:
+    effective_scope = scope or ("watchlist" if only_default else "all")
+    use_seed_filter = False
+    if effective_scope == "watchlist":
         conditions.append("is_default = 1")
+    elif effective_scope == "featured":
+        conditions.append("symbol IN :seed_symbols")
+        params["seed_symbols"] = sorted(SEED_SYMBOLS)
+        use_seed_filter = True
     if industry:
         conditions.append("industry = :industry")
         params["industry"] = industry
@@ -217,13 +229,21 @@ def list_stocks(
 
     where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
     order_sql = "ASC" if order == "asc" else "DESC"
-    sql_count = f"SELECT COUNT(*) FROM stocks{where_sql}"
-    sql_items = f"SELECT * FROM stocks{where_sql} ORDER BY change_pct {order_sql}, symbol LIMIT :limit OFFSET :offset"
+    if sort == "recent":
+        order_clause = "ORDER BY (last_viewed_at IS NULL) ASC, last_viewed_at DESC, symbol ASC"
+    else:
+        order_clause = f"ORDER BY change_pct {order_sql}, symbol ASC"
+
+    sql_count = text(f"SELECT COUNT(*) FROM stocks{where_sql}")
+    sql_items = text(f"SELECT * FROM stocks{where_sql} {order_clause} LIMIT :limit OFFSET :offset")
+    if use_seed_filter:
+        sql_count = sql_count.bindparams(bindparam("seed_symbols", expanding=True))
+        sql_items = sql_items.bindparams(bindparam("seed_symbols", expanding=True))
     query_params = {**params, "limit": page_size, "offset": (page - 1) * page_size}
 
     with engine.connect() as conn:
-        total = conn.execute(text(sql_count), params).scalar()
-        rows = conn.execute(text(sql_items), query_params).fetchall()
+        total = conn.execute(sql_count, params).scalar()
+        rows = conn.execute(sql_items, query_params).fetchall()
 
     return ok({
         "total": total,
@@ -475,14 +495,21 @@ def stats():
         GROUP BY industry
         ORDER BY avg_change_pct DESC
     """
+    sql_featured = text("SELECT COUNT(*) FROM stocks WHERE symbol IN :seed_symbols").bindparams(
+        bindparam("seed_symbols", expanding=True)
+    )
     with engine.connect() as conn:
         total = dict(conn.execute(text(sql_total)).fetchone()._mapping)
         pcts = [float(r[0]) for r in conn.execute(text("SELECT change_pct FROM stocks")).fetchall()]
         by_industry = [dict(r._mapping) for r in conn.execute(text(sql_by_industry)).fetchall()]
+        watchlist_count = conn.execute(text("SELECT COUNT(*) FROM stocks WHERE is_default = 1")).scalar() or 0
+        featured_count = conn.execute(sql_featured, {"seed_symbols": sorted(SEED_SYMBOLS)}).scalar() or 0
 
     total["up_count"] = sum(1 for p in pcts if p > 0)
     total["down_count"] = sum(1 for p in pcts if p < 0)
     total["flat_count"] = sum(1 for p in pcts if p == 0)
+    total["watchlist_count"] = int(watchlist_count)
+    total["featured_count"] = int(featured_count)
 
     for item in [total, *by_industry]:
         for key, value in list(item.items()):

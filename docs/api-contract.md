@@ -24,7 +24,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `industry` | 字符串 | 否 | 按行业精确筛选，不传表示全部 | `信息技术` |
 | `keyword` | 字符串 | 否 | 按股票名称或代码模糊搜索 | `科技` |
-| `only_default` | 布尔 | 否 | 默认 `false` 返回全部已收录股票，首页默认传 `true` 仅看自选 | `true` |
+| `only_default` | 布尔 | 否 | 兼容旧参数：默认 `false`，当未传 `scope` 且为 `true` 时等同 `scope=watchlist` | `true` |
+| `scope` | 字符串 | 否 | 分组视图：`watchlist`（我的自选）/ `featured`（热门精选 8 股）/ `recent`（全部已收录）/ `all`（默认全部） | `featured` |
+| `sort` | 字符串 | 否 | 排序方式：`change_pct`（按涨跌幅，默认）或 `recent`（按最近浏览时间倒序） | `recent` |
 | `order` | 字符串 | 否 | 按涨跌幅排序方向：`desc`（从高到低，默认）或 `asc`（从低到高） | `asc` |
 | `page` | 整数 | 否 | 页码，从 `1` 开始，默认 `1` | `1` |
 | `page_size` | 整数 | 否 | 每页条数，默认 `10`，范围 `1–100` | `10` |
@@ -78,6 +80,8 @@
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `total` | 整数 | 股票总数 |
+| `watchlist_count` | 整数 | 常驻自选股总数（`is_default = 1`） |
+| `featured_count` | 整数 | 热门精选种子股当前已收录数量 |
 | `up_count` | 整数 | 上涨家数（`change_pct > 0`） |
 | `down_count` | 整数 | 下跌家数（`change_pct < 0`） |
 | `flat_count` | 整数 | 平盘家数（`change_pct == 0`） |

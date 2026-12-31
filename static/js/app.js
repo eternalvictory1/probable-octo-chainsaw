@@ -1,23 +1,46 @@
-// 列表页逻辑：全市场联想、已收录行情与自选刷新
+// 列表页逻辑：全市场快捷直达搜索、自选/热门/全部 Tab 分栏、行业快捷胶囊与自选行情刷新
+
+const VALID_SCOPES = new Set(["watchlist", "featured", "recent"]);
+const savedScope = localStorage.getItem("stock_home_scope");
 
 const keywordInput = document.getElementById("filter-keyword");
-const industrySelect = document.getElementById("filter-industry");
-const scopeSelect = document.getElementById("filter-scope");
 const suggestions = document.getElementById("suggestions");
 const noticeBar = document.getElementById("search-notice");
 const pagination = document.querySelector(".pagination");
+const scopeTabsEl = document.getElementById("scope-tabs");
+const industryPillsEl = document.getElementById("industry-pills");
+
+let activeScope = VALID_SCOPES.has(savedScope) ? savedScope : "watchlist";
+let activeIndustry = "";
+let allIndustries = [];
 let currentPage = 1;
+let sortBy = activeScope === "recent" ? "recent" : "change_pct";
+let sortOrder = "desc";
+
 let searchVersion = 0;
 let searchTimer;
+let suggestItems = [];
+let suggestIndex = -1;
+let noticeTimer;
 
-let sortOrder = "desc"; // 默认按涨跌幅从高到低
 let statsVersion = 0;
 let listVersion = 0;
 let statusVersion = 0;
 let refreshBusy = false;
 let indicesVersion = 0;
 
+function showNotice(text, { autoHide = false } = {}) {
+  clearTimeout(noticeTimer);
+  noticeBar.textContent = text || "";
+  if (text && autoHide) {
+    noticeTimer = setTimeout(() => {
+      if (noticeBar.textContent === text) noticeBar.textContent = "";
+    }, 4500);
+  }
+}
+
 // ==================== 大盘指数（上证 / 深证成指 / 创业板指 / 沪深300） ====================
+
 function renderIndices(data) {
   const grid = document.getElementById("indices-grid");
   const meta = document.getElementById("indices-meta");
@@ -67,13 +90,51 @@ async function loadIndices({ rethrow = false, refresh = false } = {}) {
   }
 }
 
-function syncIndustryOptions(byIndustry) {
-  const current = industrySelect.value;
-  const industries = [...new Set(byIndustry.map((item) => item.industry).filter(Boolean))];
-  industrySelect.innerHTML =
-    '<option value="">全部行业</option>' +
-    industries.map((ind) => `<option value="${escapeHtml(ind)}">${escapeHtml(ind)}</option>`).join("");
-  if (industries.includes(current)) industrySelect.value = current;
+// ==================== 分组 Tab、行业胶囊与概览条 ====================
+
+function syncScopeTabsUI() {
+  scopeTabsEl.querySelectorAll(".scope-tab").forEach((btn) => {
+    const active = btn.dataset.scope === activeScope;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+}
+
+function syncSortUI() {
+  const arrow = document.getElementById("sort-arrow");
+  const label = document.getElementById("sort-label");
+  if (sortBy === "recent") {
+    if (arrow) arrow.textContent = "↕";
+    if (label) label.textContent = "按最近浏览排序 · 点击「涨跌幅」可切换排序";
+  } else {
+    if (arrow) arrow.textContent = sortOrder === "desc" ? "↓" : "↑";
+    if (label) label.textContent = `按涨跌幅${sortOrder === "desc" ? "从高到低" : "从低到高"} · 点击整行查看详情`;
+  }
+}
+
+function renderIndustryPills() {
+  const list = activeIndustry && !allIndustries.includes(activeIndustry)
+    ? [activeIndustry, ...allIndustries]
+    : allIndustries;
+  const items = ["", ...list];
+  industryPillsEl.innerHTML = items.map((ind) => {
+    const active = activeIndustry === ind;
+    const text = ind || "全部行业";
+    return `<button type="button" class="pill-btn ${active ? "active" : ""}" data-industry="${escapeHtml(ind)}" aria-pressed="${active}">${escapeHtml(text)}</button>`;
+  }).join("");
+}
+
+function switchScope(nextScope) {
+  if (!VALID_SCOPES.has(nextScope)) return;
+  activeScope = nextScope;
+  localStorage.setItem("stock_home_scope", activeScope);
+  activeIndustry = "";
+  currentPage = 1;
+  sortBy = activeScope === "recent" ? "recent" : "change_pct";
+  syncScopeTabsUI();
+  syncSortUI();
+  renderIndustryPills();
+  loadStocks();
 }
 
 async function loadStats({ rethrow = false } = {}) {
@@ -81,39 +142,45 @@ async function loadStats({ rethrow = false } = {}) {
   try {
     const data = await request("/api/stats");
     if (version !== statsVersion) return;
-    syncIndustryOptions(data.by_industry || []);
+
+    allIndustries = [...new Set((data.by_industry || []).map((item) => item.industry).filter(Boolean))];
+    if (activeIndustry && !allIndustries.includes(activeIndustry)) {
+      activeIndustry = "";
+    }
+    renderIndustryPills();
+
+    const wEl = document.getElementById("count-watchlist");
+    const fEl = document.getElementById("count-featured");
+    const aEl = document.getElementById("count-all");
+    if (wEl) wEl.textContent = data.watchlist_count ?? "-";
+    if (fEl) fEl.textContent = data.featured_count ?? "-";
+    if (aEl) aEl.textContent = data.total ?? "-";
+
+    const extremes = `最高 ${formatPct(data.max_change_pct ?? 0)} ｜ 最低 ${formatPct(data.min_change_pct ?? 0)}`;
     document.getElementById("stats").innerHTML = `
-      <div class="card">
-        <span class="card-label">收录股票总数</span>
-        <strong>${data.total}</strong>
-        <span class="card-sub">覆盖 ${(data.by_industry || []).length} 个行业板块</span>
-      </div>
-      <div class="card">
-        <span class="card-label">上涨 / 下跌家数</span>
-        <strong><span class="up">${data.up_count}</span> <span class="flat">/</span> <span class="down">${data.down_count}</span></strong>
-        <span class="card-sub">平盘 ${data.flat_count ?? 0} 家（涨红跌绿）</span>
-      </div>
-      <div class="card">
-        <span class="card-label">市场平均涨跌幅</span>
-        <strong class="${pctClass(data.avg_change_pct)}">${formatPct(data.avg_change_pct)}</strong>
-        <span class="card-sub">最高 ${formatPct(data.max_change_pct ?? 0)} ｜ 最低 ${formatPct(data.min_change_pct ?? 0)}</span>
-      </div>
+      <span class="stat-chip">涨 <strong class="up">${data.up_count}</strong> / 跌 <strong class="down">${data.down_count}</strong> / 平 ${data.flat_count ?? 0}</span>
+      <span class="stat-chip" title="${escapeHtml(extremes)}">均涨 <strong class="${pctClass(data.avg_change_pct)}">${formatPct(data.avg_change_pct)}</strong></span>
     `;
   } catch (err) {
     if (version === statsVersion) {
       document.getElementById("stats").innerHTML =
-        `<div class="card"><span class="card-label">市场统计</span><p class="error">统计加载失败：${escapeHtml(err.message)}</p></div>`;
+        `<span class="stat-chip error">概览加载失败</span>`;
     }
     if (rethrow) throw err;
   }
 }
 
+// ==================== 股票列表 ====================
+
 async function loadStocks({ rethrow = false } = {}) {
-  const keyword = keywordInput.value.trim();
-  const industry = industrySelect.value;
-  const params = { page: currentPage, page_size: 10, order: sortOrder, only_default: scopeSelect.value === "default" };
-  if (keyword) params.keyword = keyword;
-  if (industry) params.industry = industry;
+  const params = {
+    page: currentPage,
+    page_size: 10,
+    scope: activeScope,
+    sort: sortBy,
+    order: sortOrder,
+  };
+  if (activeIndustry) params.industry = activeIndustry;
 
   const version = ++listVersion;
   try {
@@ -125,7 +192,7 @@ async function loadStocks({ rethrow = false } = {}) {
       return loadStocks({ rethrow });
     }
     renderList(data.items);
-    pagination.hidden = !data.total;
+    pagination.hidden = pages <= 1;
     document.getElementById("page-info").textContent = `第 ${data.page}/${pages} 页（共 ${data.total} 只）`;
     document.getElementById("prev-page").disabled = data.page <= 1;
     document.getElementById("next-page").disabled = data.page >= pages;
@@ -140,161 +207,298 @@ async function loadStocks({ rethrow = false } = {}) {
   }
 }
 
+function renderEmptyRow() {
+  if (activeIndustry) {
+    return `
+      <tr><td colspan="6" class="empty empty-guided">
+        <p>当前分组下暂无「${escapeHtml(activeIndustry)}」行业股票</p>
+        <button type="button" class="action-link" data-action="clear-industry">查看全部行业</button>
+      </td></tr>`;
+  }
+  if (activeScope === "watchlist") {
+    return `
+      <tr><td colspan="6" class="empty empty-guided">
+        <p>还没有自选股，可在「热门精选」点 ☆ 收藏，或在顶部搜索全市场 A 股</p>
+        <button type="button" class="action-link" data-action="go-featured">前往热门精选 →</button>
+      </td></tr>`;
+  }
+  return '<tr><td colspan="6" class="empty">暂无已收录的股票数据</td></tr>';
+}
+
 function renderList(items) {
   const tbody = document.getElementById("stock-list");
   if (!items.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无符合条件的股票数据</td></tr>';
+    tbody.innerHTML = renderEmptyRow();
     return;
   }
-  const activeIndustry = industrySelect.value;
   tbody.innerHTML = items.map((s) => {
     const isActive = activeIndustry === s.industry;
     return `
-    <tr>
+    <tr class="stock-row" data-symbol="${escapeHtml(s.symbol)}">
       <td class="code-cell">${escapeHtml(s.symbol)}</td>
       <td class="stock-name">${escapeHtml(s.name)}</td>
       <td>
         <button type="button" class="tag tag-filter" data-industry="${escapeHtml(s.industry)}"
           aria-pressed="${isActive}"
-          title="${isActive ? `已按「${escapeHtml(s.industry)}」筛选，再次点击查看全部` : `点击按「${escapeHtml(s.industry)}」筛选`}">${escapeHtml(s.industry)}</button>
+          title="${isActive ? `已按「${escapeHtml(s.industry)}」筛选，再次点击取消` : `点击按「${escapeHtml(s.industry)}」筛选`}">${escapeHtml(s.industry)}</button>
       </td>
       <td class="num">${s.close.toFixed(2)}</td>
       <td class="num"><span class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span></td>
-      <td>
-        <button type="button" class="watch-star" data-symbol="${escapeHtml(s.symbol)}"
+      <td class="ops-col">
+        <button type="button" class="watch-star" data-symbol="${escapeHtml(s.symbol)}" data-name="${escapeHtml(s.name)}"
           aria-pressed="${s.is_default}" aria-label="${s.is_default ? "取消自选" : "加入自选"} ${escapeHtml(s.name)}"
-          title="${s.is_default ? "取消自选" : "加入自选"}">${s.is_default ? "★" : "☆"}</button>
-        <a class="action-link" href="/detail.html?symbol=${encodeURIComponent(s.symbol)}">查看详情 →</a>
+          title="${s.is_default ? "移出自选" : "加入自选"}">${s.is_default ? "★" : "☆"}</button>
+        <a class="action-link" href="/detail.html?symbol=${encodeURIComponent(s.symbol)}">详情 →</a>
       </td>
-    </tr>
-  `;
+    </tr>`;
   }).join("");
 }
 
 function toggleChangePctSort() {
-  sortOrder = sortOrder === "desc" ? "asc" : "desc";
-  const arrow = document.getElementById("sort-arrow");
-  const label = document.getElementById("sort-label");
-  if (arrow) arrow.textContent = sortOrder === "desc" ? "↓" : "↑";
-  if (label) {
-    label.textContent = `按涨跌幅${sortOrder === "desc" ? "从高到低" : "从低到高"}排序（点击「涨跌幅」表头可切换）`;
+  if (sortBy !== "change_pct") {
+    sortBy = "change_pct";
+    sortOrder = "desc";
+  } else {
+    sortOrder = sortOrder === "desc" ? "asc" : "desc";
   }
-  firstPage();
+  syncSortUI();
+  currentPage = 1;
+  loadStocks();
 }
+
+// ==================== 全市场快捷搜索（直达详情 + 快捷加自选） ====================
 
 function closeSuggestions() {
   clearTimeout(searchTimer);
   searchTimer = null;
+  suggestItems = [];
+  suggestIndex = -1;
   suggestions.hidden = true;
   keywordInput.setAttribute("aria-expanded", "false");
   return ++searchVersion;
 }
 
-function firstPage() {
-  closeSuggestions();
-  noticeBar.textContent = "";
-  currentPage = 1;
-  return loadStocks();
-}
-
-function showSuggestions(items) {
-  suggestions.innerHTML = items.map((s) => `
-    <button type="button">
-      <span class="code-cell">${escapeHtml(s.symbol)}</span>
-      <strong>${escapeHtml(s.name)}</strong>
-      <span>${escapeHtml(s.industry)}</span>
-      <span class="tag">${s.is_default ? "自选" : s.in_db ? "已缓存" : "点击获取"}</span>
-    </button>`).join("");
-  suggestions.hidden = !items.length;
-  keywordInput.setAttribute("aria-expanded", String(!suggestions.hidden));
-  Array.from(suggestions.children).forEach((button, i) => {
-    button.onclick = () => selectStock(items[i]);
+function highlightSuggestion(index) {
+  const rows = suggestions.querySelectorAll(".suggest-row");
+  rows.forEach((row, i) => {
+    const active = i === index;
+    row.classList.toggle("is-active", active);
+    if (active) row.scrollIntoView({ block: "nearest" });
   });
 }
 
-async function selectStock(item) {
+function showSuggestions(items) {
+  suggestItems = items;
+  suggestIndex = -1;
+  suggestions.innerHTML = items.map((s, idx) => {
+    const statusText = s.is_default ? "自选" : s.in_db ? "已收录" : "在线拉取";
+    return `
+      <div class="suggest-row" role="option" data-index="${idx}">
+        <button type="button" class="suggest-main" data-index="${idx}">
+          <span class="code-cell">${escapeHtml(s.symbol)}</span>
+          <strong>${escapeHtml(s.name)}</strong>
+          <span class="suggest-ind">${escapeHtml(s.industry)}</span>
+          <span class="tag">${statusText}</span>
+        </button>
+        <button type="button" class="watch-star suggest-star" data-index="${idx}"
+          aria-pressed="${Boolean(s.is_default)}"
+          title="${s.is_default ? "移出自选" : "加入自选"}">${s.is_default ? "★" : "☆"}</button>
+      </div>`;
+  }).join("");
+  suggestions.hidden = !items.length;
+  keywordInput.setAttribute("aria-expanded", String(!suggestions.hidden));
+}
+
+async function openStockFromSearch(item) {
   const version = closeSuggestions();
-  noticeBar.textContent = item.in_db ? "" :
-    `正在从公开接口获取 ${item.name}（${item.symbol}）近 120 日行情并入库…`;
+  showNotice(item.in_db
+    ? `正在打开 ${item.name}（${item.symbol}）详情…`
+    : `正在从公开接口获取 ${item.name}（${item.symbol}）近 120 日行情并打开详情…`);
   try {
-    // 已缓存的股票也通过 sync 更新访问时间，命中时只访问本地库。
-    const { stock, synced } = await request(`/api/stocks/${encodeURIComponent(item.symbol)}/sync`, {}, { method: "POST" });
-    if (synced) loadRefreshStatus();
+    const { stock } = await request(`/api/stocks/${encodeURIComponent(item.symbol)}/sync`, {}, { method: "POST" });
     if (version !== searchVersion) return;
-    keywordInput.value = stock.symbol;
-    industrySelect.value = "";
-    if (!stock.is_default) scopeSelect.value = "all";
-    await Promise.all([loadStats(), firstPage()]);
+    location.href = `/detail.html?symbol=${encodeURIComponent(stock.symbol)}`;
   } catch (err) {
-    if (version === searchVersion) noticeBar.textContent = `获取失败：${err.message}`;
+    if (version === searchVersion) showNotice(`获取失败：${err.message}`);
   }
 }
 
-async function searchStocks() {
-  const q = keywordInput.value.trim();
-  const pending = firstPage();
-  const version = searchVersion;
-  const data = await pending;
-  if (!q || !data || version !== searchVersion) return;
-  if (data.total) {
-    const item = data.items[0];
-    if (data.total === 1 && (q === item.symbol || q === item.name) && /^[603849]\d{5}$/.test(item.symbol)) {
-      await selectStock({ ...item, in_db: true });
+async function quickToggleStarFromSearch(item, starBtn) {
+  starBtn.disabled = true;
+  const next = !item.is_default;
+  try {
+    if (!item.in_db) {
+      showNotice(`正在拉取 ${item.name}（${item.symbol}）行情并加入自选…`);
+      await request(`/api/stocks/${encodeURIComponent(item.symbol)}/sync`, {}, { method: "POST" });
+      item.in_db = true;
     }
+    await request(`/api/stocks/${encodeURIComponent(item.symbol)}/watchlist`, {}, {
+      method: "PATCH", body: { is_default: next },
+    });
+    item.is_default = next;
+    starBtn.setAttribute("aria-pressed", String(next));
+    starBtn.textContent = next ? "★" : "☆";
+    starBtn.title = next ? "移出自选" : "加入自选";
+    const row = starBtn.closest(".suggest-row");
+    const statusTag = row && row.querySelector(".tag");
+    if (statusTag) statusTag.textContent = next ? "自选" : "已收录";
+    showNotice(next ? `已将 ${item.name}（${item.symbol}）加入自选` : `已将 ${item.name}（${item.symbol}）移出自选`, { autoHide: true });
+    await Promise.all([loadStats(), loadStocks()]);
+  } catch (err) {
+    showNotice(`自选操作失败：${err.message}`);
+  } finally {
+    starBtn.disabled = false;
+  }
+}
+
+async function handleSearchSubmit() {
+  if (suggestIndex >= 0 && suggestItems[suggestIndex]) {
+    return openStockFromSearch(suggestItems[suggestIndex]);
+  }
+  const q = keywordInput.value.trim();
+  if (!q) {
+    keywordInput.focus();
+    showNotice("请输入股票代码或简称，如 600519、茅台、比亚迪", { autoHide: true });
     return;
   }
+  const version = ++searchVersion;
   try {
     const items = await request("/api/catalog/search", { q, limit: 8 });
     if (version !== searchVersion) return;
-    const match = items.length === 1 ? items[0] : items.find((s) => s.symbol === q);
-    if (match) await selectStock(match);
-    else if (items.length) showSuggestions(items);
-    else noticeBar.textContent = "本地名录中未找到匹配的股票";
+    if (!items.length) {
+      closeSuggestions();
+      showNotice("本地全市场名录中未找到匹配的股票", { autoHide: true });
+      return;
+    }
+    const exact = items.length === 1
+      ? items[0]
+      : items.find((s) => s.symbol === q || s.name.toLowerCase() === q.toLowerCase());
+    if (exact) {
+      await openStockFromSearch(exact);
+    } else {
+      showSuggestions(items);
+      showNotice(`找到 ${items.length} 只相关股票，请点击下方联想项直达详情`, { autoHide: true });
+    }
   } catch (err) {
-    if (version === searchVersion) noticeBar.textContent = `名录查询失败：${err.message}`;
+    if (version === searchVersion) showNotice(`名录查询失败：${err.message}`);
   }
 }
+
+// ==================== 事件绑定 ====================
 
 keywordInput.addEventListener("input", () => {
   const version = closeSuggestions();
   const q = keywordInput.value.trim();
-  noticeBar.textContent = "";
-  if (!q) return firstPage();
+  if (!q) {
+    showNotice("");
+    return;
+  }
   searchTimer = setTimeout(async () => {
     try {
       const items = await request("/api/catalog/search", { q, limit: 8 });
       if (version === searchVersion) showSuggestions(items);
     } catch (err) {
-      if (version === searchVersion) noticeBar.textContent = `名录查询失败：${err.message}`;
+      if (version === searchVersion) showNotice(`名录查询失败：${err.message}`);
     }
-  }, 200);
+  }, 180);
+});
+
+keywordInput.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.key === "ArrowDown" && !suggestions.hidden && suggestItems.length) {
+    e.preventDefault();
+    suggestIndex = (suggestIndex + 1) % suggestItems.length;
+    highlightSuggestion(suggestIndex);
+  } else if (e.key === "ArrowUp" && !suggestions.hidden && suggestItems.length) {
+    e.preventDefault();
+    suggestIndex = (suggestIndex - 1 + suggestItems.length) % suggestItems.length;
+    highlightSuggestion(suggestIndex);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    handleSearchSubmit();
+  }
+});
+
+suggestions.addEventListener("click", (event) => {
+  const starBtn = event.target.closest(".suggest-star");
+  if (starBtn) {
+    const item = suggestItems[Number(starBtn.dataset.index)];
+    if (item) quickToggleStarFromSearch(item, starBtn);
+    return;
+  }
+  const mainBtn = event.target.closest(".suggest-main");
+  if (mainBtn) {
+    const item = suggestItems[Number(mainBtn.dataset.index)];
+    if (item) openStockFromSearch(item);
+  }
+});
+
+scopeTabsEl.addEventListener("click", (event) => {
+  const tab = event.target.closest(".scope-tab");
+  if (tab && tab.dataset.scope !== activeScope) {
+    switchScope(tab.dataset.scope);
+  }
+});
+
+industryPillsEl.addEventListener("click", (event) => {
+  const pill = event.target.closest(".pill-btn");
+  if (!pill) return;
+  const industry = pill.dataset.industry || "";
+  activeIndustry = (industry && activeIndustry === industry) ? "" : industry;
+  currentPage = 1;
+  renderIndustryPills();
+  loadStocks();
 });
 
 document.getElementById("stock-list").addEventListener("click", async (event) => {
-  const industryBtn = event.target.closest(".tag-filter");
-  if (industryBtn) {
-    const industry = industryBtn.dataset.industry || "";
-    const next = industrySelect.value === industry ? "" : industry;
-    if (next && ![...industrySelect.options].some((opt) => opt.value === next)) {
-      industrySelect.add(new Option(next, next));
+  const emptyAction = event.target.closest("[data-action]");
+  if (emptyAction) {
+    if (emptyAction.dataset.action === "go-featured") switchScope("featured");
+    else if (emptyAction.dataset.action === "clear-industry") {
+      activeIndustry = "";
+      currentPage = 1;
+      renderIndustryPills();
+      loadStocks();
     }
-    industrySelect.value = next;
-    keywordInput.value = "";
-    firstPage();
     return;
   }
 
-  const button = event.target.closest(".watch-star");
-  if (!button) return;
-  button.disabled = true;
-  try {
-    await request(`/api/stocks/${encodeURIComponent(button.dataset.symbol)}/watchlist`, {}, {
-      method: "PATCH", body: { is_default: button.getAttribute("aria-pressed") !== "true" },
-    });
-    await Promise.all([loadStats(), loadStocks()]);
-  } catch (err) {
-    button.disabled = false;
-    noticeBar.textContent = `自选更新失败：${err.message}`;
+  const industryBtn = event.target.closest(".tag-filter");
+  if (industryBtn) {
+    const industry = industryBtn.dataset.industry || "";
+    activeIndustry = activeIndustry === industry ? "" : industry;
+    currentPage = 1;
+    renderIndustryPills();
+    loadStocks();
+    return;
+  }
+
+  const starBtn = event.target.closest(".watch-star");
+  if (starBtn) {
+    starBtn.disabled = true;
+    const next = starBtn.getAttribute("aria-pressed") !== "true";
+    const sym = starBtn.dataset.symbol;
+    const name = starBtn.dataset.name || sym;
+    try {
+      await request(`/api/stocks/${encodeURIComponent(sym)}/watchlist`, {}, {
+        method: "PATCH", body: { is_default: next },
+      });
+      const tip = next
+        ? `已将 ${name}（${sym}）加入「我的自选」`
+        : `已将 ${name}（${sym}）移出自选，可在「热门精选」或「全部已收录」中找回`;
+      showNotice(tip, { autoHide: true });
+      await Promise.all([loadStats(), loadStocks()]);
+    } catch (err) {
+      starBtn.disabled = false;
+      showNotice(`自选更新失败：${err.message}`);
+    }
+    return;
+  }
+
+  if (event.target.closest("a, button")) return;
+  const row = event.target.closest("tr.stock-row");
+  if (row && row.dataset.symbol) {
+    location.href = `/detail.html?symbol=${encodeURIComponent(row.dataset.symbol)}`;
   }
 });
 
@@ -360,17 +564,11 @@ async function handleRefreshClick() {
   await loadRefreshStatus(notice);
 }
 
-document.getElementById("btn-search").addEventListener("click", searchStocks);
-industrySelect.addEventListener("change", firstPage);
-scopeSelect.addEventListener("change", firstPage);
-keywordInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) searchStocks();
-});
+document.getElementById("btn-search").addEventListener("click", handleSearchSubmit);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (!suggestions.hidden || searchTimer)) {
     e.preventDefault();
     closeSuggestions();
-    noticeBar.textContent = "";
   }
 });
 document.addEventListener("pointerdown", (e) => {
@@ -387,6 +585,8 @@ document.getElementById("next-page").addEventListener("click", () => {
 document.getElementById("sort-change-pct").addEventListener("click", toggleChangePctSort);
 document.getElementById("btn-refresh").addEventListener("click", handleRefreshClick);
 
+syncScopeTabsUI();
+syncSortUI();
 loadStats();
 loadStocks();
 loadRefreshStatus();

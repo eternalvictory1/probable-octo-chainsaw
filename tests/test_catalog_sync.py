@@ -182,3 +182,20 @@ class CatalogTests(unittest.TestCase):
         for status in (422, 422, 502):
             self.assertEqual(self.client.post("/api/stocks/000001/sync").status_code, status)
         self.assertFalse(self.rows("SELECT * FROM stocks"))
+
+    def test_scope_tabs_sort_and_stats_counts(self):
+        with self.db.begin() as conn:
+            conn.execute(text("INSERT INTO stocks VALUES ('600519','贵州茅台','白酒',1500,1.2,0,'2025-01-01 09:00:00')"))
+            conn.execute(text("INSERT INTO stocks VALUES ('300750','宁德时代','新能源',200,3.5,1,'2025-01-01 10:00:00')"))
+            conn.execute(text("INSERT INTO stocks VALUES ('000001','平安银行','银行',11,5.0,0,'2025-01-02 11:00:00')"))
+
+        stats = self.client.get("/api/stats").json()["data"]
+        self.assertEqual((stats["total"], stats["watchlist_count"], stats["featured_count"]), (3, 1, 2))
+
+        watchlist = [s["symbol"] for s in self.client.get("/api/stocks", params={"scope": "watchlist"}).json()["data"]["items"]]
+        featured = [s["symbol"] for s in self.client.get("/api/stocks", params={"scope": "featured"}).json()["data"]["items"]]
+        recent = [s["symbol"] for s in self.client.get("/api/stocks", params={"scope": "recent", "sort": "recent"}).json()["data"]["items"]]
+        self.assertEqual(watchlist, ["300750"])
+        self.assertEqual(featured, ["300750", "600519"])
+        self.assertEqual(recent, ["000001", "300750", "600519"])
+        self.assertEqual(self.client.get("/api/stocks", params={"scope": "invalid"}).status_code, 422)

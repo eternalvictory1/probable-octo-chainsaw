@@ -37,6 +37,19 @@
   </header>
 
   <main>
+    <!-- 全市场快捷搜索 -->
+    <section class="global-search" aria-label="全市场股票搜索">
+      <div class="stock-search">
+        <input id="filter-keyword" type="search"
+          placeholder="搜索全市场 5,500+ 只 A 股代码或名称，点击联想项直达个股详情…"
+          aria-label="搜索全市场 A 股" autocomplete="off"
+          aria-controls="suggestions" aria-expanded="false">
+        <div id="suggestions" role="listbox" hidden></div>
+      </div>
+      <button id="btn-search" class="search-go-btn" type="button">直达详情</button>
+    </section>
+    <div id="search-notice" role="status" aria-live="polite"></div>
+
     <!-- 大盘指数卡片 -->
     <section class="indices" id="market-indices" aria-label="大盘指数">
       <div class="indices-header">
@@ -48,41 +61,38 @@
       </div>
     </section>
 
-    <!-- 市场统计卡片 -->
-    <section class="stats" id="stats">
-      <div class="card"><span class="card-label">市场概览</span><strong>加载中…</strong></div>
-    </section>
-
-    <!-- 筛选条件 -->
-    <section class="filter">
-      <div class="stock-search">
-        <input id="filter-keyword" type="search" placeholder="搜索全市场 A 股名称或代码" aria-label="搜索全市场 A 股" autocomplete="off" aria-controls="suggestions" aria-expanded="false">
-        <div id="suggestions" hidden></div>
+    <!-- 股票行情工作台 -->
+    <section class="panel market-board">
+      <div class="panel-header board-top">
+        <div class="scope-tabs" id="scope-tabs" role="tablist" aria-label="股票分组视图">
+          <button type="button" class="scope-tab active" role="tab" data-scope="watchlist" aria-selected="true">
+            <span class="tab-icon" aria-hidden="true">★</span>
+            <span>我的自选</span>
+            <span class="tab-count" id="count-watchlist">-</span>
+          </button>
+          <button type="button" class="scope-tab" role="tab" data-scope="featured" aria-selected="false">
+            <span class="tab-icon" aria-hidden="true">🔥</span>
+            <span>热门精选</span>
+            <span class="tab-count" id="count-featured">-</span>
+          </button>
+          <button type="button" class="scope-tab" role="tab" data-scope="recent" aria-selected="false">
+            <span class="tab-icon" aria-hidden="true">🕒</span>
+            <span>全部已收录</span>
+            <span class="tab-count" id="count-all">-</span>
+          </button>
+        </div>
+        <div class="stats-strip" id="stats" aria-label="收录行情概览">
+          <span class="muted-text">概览加载中…</span>
+        </div>
       </div>
-      <select id="filter-scope" aria-label="收录范围">
-        <option value="default">仅看自选</option>
-        <option value="all">全部已收录</option>
-      </select>
-      <select id="filter-industry" aria-label="所属行业">
-        <option value="">全部行业</option>
-        <option value="白酒">白酒</option>
-        <option value="新能源">新能源</option>
-        <option value="汽车">汽车</option>
-        <option value="银行">银行</option>
-        <option value="保险">保险</option>
-        <option value="医药生物">医药生物</option>
-        <option value="信息技术">信息技术</option>
-      </select>
-      <button id="btn-search" type="button">查询</button>
-    </section>
-    <div id="search-notice" role="status"></div>
 
-    <!-- 股票列表卡片 -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>股票行情列表</h2>
-        <span class="panel-meta" id="sort-label">按涨跌幅从高到低排序（点击「涨跌幅」表头可切换）</span>
+      <div class="board-toolbar">
+        <div class="industry-pills" id="industry-pills" role="group" aria-label="按行业快捷筛选">
+          <button type="button" class="pill-btn active" data-industry="">全部行业</button>
+        </div>
+        <span class="panel-meta" id="sort-label">按涨跌幅从高到低 · 点击整行进详情</span>
       </div>
+
       <div class="table-wrap">
         <table>
           <thead>
@@ -94,7 +104,7 @@
               <th class="num sortable" id="sort-change-pct" title="点击切换涨跌幅升序/降序">
                 <span class="sort-trigger">涨跌幅 <span class="sort-arrow" id="sort-arrow">↓</span></span>
               </th>
-              <th>操作</th>
+              <th class="ops-col">操作</th>
             </tr>
           </thead>
           <tbody id="stock-list">
@@ -102,6 +112,7 @@
           </tbody>
         </table>
       </div>
+
       <nav class="pagination" aria-label="股票列表分页" hidden>
         <button id="prev-page" class="action-link" type="button">上一页</button>
         <span id="page-info" aria-live="polite"></span>

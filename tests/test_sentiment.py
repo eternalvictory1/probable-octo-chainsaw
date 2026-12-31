@@ -56,13 +56,52 @@ class SentimentTests(unittest.TestCase):
         pos = sentiment.score_text("三季报超出预期，营收增长且回购注销")
         neg = sentiment.score_text("业绩下滑且面临减持压力，风险加大")
         flipped = sentiment.score_text("估值不算偏高，没有下跌风险")
+        not_cheap = sentiment.score_text("估值不便宜")
         neu = sentiment.score_text("公司将于下周召开年度股东大会")
         self.assertEqual(pos["label"], "positive")
         self.assertGreater(pos["score"], 0)
         self.assertEqual(neg["label"], "negative")
         self.assertLess(neg["score"], 0)
         self.assertEqual(flipped["label"], "positive")
+        self.assertEqual(not_cheap["label"], "negative")
         self.assertEqual(neu["label"], "neutral")
+
+    def test_score_text_punctuation_degree_and_question_rules(self):
+        # 标点隔断否定词作用域：前句的“不”不能跨逗号误翻后句的“回调”
+        across_comma = sentiment.score_text("不盲目跟风，等待回调")
+        self.assertEqual(across_comma["label"], "negative")
+        self.assertIn("-回调", across_comma["matched_words"])
+
+        # 程度副词加倍分值
+        normal_neg = sentiment.score_text("行业竞争激烈")
+        strong_neg = sentiment.score_text("行业竞争非常激烈")
+        normal_pos = sentiment.score_text("公司净利润增长")
+        strong_pos = sentiment.score_text("公司净利润大幅增长")
+        self.assertLess(strong_neg["score"], normal_neg["score"])
+        self.assertGreater(strong_pos["score"], normal_pos["score"])
+        self.assertIn("+增长×2", strong_pos["matched_words"])
+
+        # 讲义综合句：程度加倍(+2) + 否定翻转(+1) = +3 -> 1.0
+        combo = sentiment.score_text("业绩非常稳健，没有压力")
+        self.assertEqual(combo["label"], "positive")
+        self.assertEqual(combo["score"], 1.0)
+
+        # 问号结尾的提问子句不判极性，且“会不会”不被切出“不会”误翻转
+        q_only = sentiment.score_text("固态电池一旦量产，现有的液态电池会不会被淘汰？")
+        self.assertEqual(q_only["label"], "neutral")
+        self.assertEqual(q_only["score"], 0.0)
+
+        q_no_mark = sentiment.score_text("液态电池会不会被淘汰")
+        self.assertNotEqual(q_no_mark["label"], "positive")
+
+        # 混合句：陈述子句正常打分，问号子句跳过
+        mixed = sentiment.score_text("业绩大增！后续股价还能涨多少？")
+        self.assertEqual(mixed["label"], "positive")
+
+        # 真实财经新闻高频词与去误伤泛词校验
+        self.assertEqual(sentiment.score_text("一般公共预算收入公布")["label"], "neutral")
+        self.assertEqual(sentiment.score_text("公司获机构买入评级且业绩预喜")["label"], "positive")
+        self.assertEqual(sentiment.score_text("公司收到监管函且业绩预减")["label"], "negative")
 
     def test_sentiment_endpoint_parse_cache_refresh_and_fallback(self):
         self.assertEqual(self.client.get("/api/stocks/999999/sentiment").status_code, 404)

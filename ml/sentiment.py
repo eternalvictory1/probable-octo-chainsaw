@@ -1,7 +1,8 @@
 """实时公开财经新闻采集与金融情感词典分析模块。
 
-按 6 位股票代码实时拉取新浪财经公开个股资讯，结合自定义金融词库与否定词翻转规则
-计算单条情感极性与个股综合情绪指数（0–100），结果缓存于 stock_news 表（默认 6 小时有效）。
+按 6 位股票代码实时拉取新浪财经公开个股资讯，结合自定义金融词库、否定词翻转、
+程度副词加权与疑问句过滤规则计算单条情感极性与个股综合情绪指数（0–100），
+结果缓存于 stock_news 表（默认 6 小时有效）。
 
 命令行调试用法（在项目根目录运行）：
     python ml/sentiment.py 600519
@@ -38,6 +39,8 @@ LABEL_CN = {"positive": "利好", "neutral": "中性", "negative": "利空"}
 
 _RESOURCES: dict | None = None
 _NEWS_LOCKS: dict[str, threading.Lock] = {}
+_SENTENCE_SPLIT_RE = re.compile(r"[^。！？?!；;]+[。！？?!；;]*")
+_QUESTION_END_RE = re.compile(r"[?？]\s*$")
 
 
 def _load_stopwords(path: Path) -> set[str]:
@@ -59,12 +62,18 @@ def _load_resources() -> dict:
     if user_dict.exists():
         with open(user_dict, "rb") as dict_file:
             jieba.load_userdict(dict_file)
-    for word in (*data["positive"], *data["negative"], *data["negations"]):
-        jieba.add_word(word, freq=200)
+    degrees = data.get("degrees", [])
+    question_words = data.get("question_words", [])
+    for word in (*data["positive"], *data["negative"], *data["negations"], *degrees):
+        if len(word) >= 2:
+            jieba.add_word(word, freq=200)
+    for word in question_words:
+        jieba.add_word(word, freq=500)
     _RESOURCES = {
         "positive": set(data["positive"]),
         "negative": set(data["negative"]),
         "negations": set(data["negations"]),
+        "degrees": set(degrees),
         "entity_stopwords": set(data["entity_stopwords"]),
         "stopwords": _load_stopwords(TEXT_DIR / "stopwords.txt"),
     }
@@ -93,40 +102,66 @@ def _parse_dt(value) -> datetime | None:
         return None
 
 
-def tokenize_for_sentiment(text_str: str) -> list[str]:
-    """面向情感分析的分词：保留否定词，过滤标点、空白、纯数字与无意义停用词。"""
-    res = _load_resources()
-    ignored = res["stopwords"] - res["negations"]
-    return [
-        w for w in jieba.lcut(str(text_str))
-        if w.strip() and any(c.isalnum() for c in w) and not w.isdigit() and w not in ignored
-    ]
+def _is_word(token: str) -> bool:
+    """判断分词结果是否为有效词（剔除空白与纯标点符号）。"""
+    return bool(token.strip()) and any(ch.isalnum() for ch in token)
 
 
 def score_text(text_str: str) -> dict:
-    """用金融情感词典 + 否定词翻转规则给单条文本打分。
+    """用金融情感词典 + 否定词/程度词状态机给单条文本打分。
+
+    规则要点：
+    - 保留原始标点作为作用域边界，遇到标点或命中情感词后否定/程度状态立即归零；
+    - 否定词覆盖后 2 个有效词，程度词覆盖后 2 个有效词并将情感分值加倍；
+    - 忽略以问号结尾的纯提问子句，避免“会不会被淘汰？”类疑问句误判极性。
 
     返回：{"label": "positive|neutral|negative", "score": [-1.0, 1.0], "matched_words": [...]}
     """
     res = _load_resources()
-    pos_set, neg_set, negations = res["positive"], res["negative"], res["negations"]
-    tokens = tokenize_for_sentiment(text_str)
+    pos_set, neg_set = res["positive"], res["negative"]
+    negations, degrees = res["negations"], res["degrees"]
 
     raw_score = 0
     matched: list[str] = []
-    for i, word in enumerate(tokens):
-        polarity = 1 if word in pos_set else (-1 if word in neg_set else 0)
-        if not polarity:
+    sentences = _SENTENCE_SPLIT_RE.findall(str(text_str or ""))
+
+    for sentence in sentences:
+        if _QUESTION_END_RE.search(sentence):
             continue
-        # 检查紧邻前 1~2 个词是否存在否定词，若有则翻转极性
-        window = tokens[max(0, i - 2):i]
-        flipped = any(tok in negations for tok in window)
-        effective = -polarity if flipped else polarity
-        raw_score += effective
-        prefix = "不" if flipped else ""
-        tag = f"{'+' if effective > 0 else '-'}{prefix}{word}"
-        if tag not in matched:
-            matched.append(tag)
+        negate_ttl = 0
+        degree_ttl = 0
+        for token in jieba.lcut(sentence):
+            if not _is_word(token):
+                negate_ttl = 0
+                degree_ttl = 0
+                continue
+            if token in negations:
+                negate_ttl = 2
+                continue
+            if token in degrees:
+                degree_ttl = 2
+                continue
+
+            polarity = 1 if token in pos_set else (-1 if token in neg_set else 0)
+            if polarity:
+                flipped = negate_ttl > 0
+                amplified = degree_ttl > 0
+                effective = -polarity if flipped else polarity
+                if amplified:
+                    effective *= 2
+                raw_score += effective
+                prefix = "不" if flipped else ""
+                suffix = "×2" if amplified else ""
+                tag = f"{'+' if effective > 0 else '-'}{prefix}{token}{suffix}"
+                if tag not in matched:
+                    matched.append(tag)
+                negate_ttl = 0
+                degree_ttl = 0
+            else:
+                if negate_ttl > 0:
+                    negate_ttl -= 1
+                if degree_ttl > 0:
+                    degree_ttl -= 1
 
     label = "positive" if raw_score > 0 else ("negative" if raw_score < 0 else "neutral")
     score = round(max(-1.0, min(1.0, raw_score / 3.0)), 2)

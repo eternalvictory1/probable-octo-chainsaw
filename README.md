@@ -80,7 +80,7 @@
 │   ├── test_api.py                     # 12 项自动化接口验证脚本
 │   ├── test_catalog_sync.py            # 名录联想、按需同步、自选与 LRU 离线回归测试
 │   ├── test_quote_cleaner.py           # 共用日线清洗内核单元测试
-│   └── test_sentiment.py               # 情感词典、否定翻转、新闻缓存与联动清理离线回归测试
+│   └── test_sentiment.py               # 情感词典、否定/程度/疑问规则、新闻缓存与联动清理离线回归测试
 └── assets/                             # README 展示图片资源
 ```
 

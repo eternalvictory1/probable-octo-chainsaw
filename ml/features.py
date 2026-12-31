@@ -1,29 +1,49 @@
-"""特征工程与建模标签计算模块（纯函数，无副作用，供训练脚本与后续预测接口共用）。"""
+"""训练与推理共用的无量纲日线特征。"""
+import numpy as np
 import pandas as pd
 
-# 特征清单：预测明天的涨跌时，今天收盘时就已经知道的指标
-FEATURES = ["ma5", "change_pct", "volume_ratio", "volatility_5"]
+FEATURES = ["ma5_bias", "ma10_bias", "ma_trend", "change_pct",
+            "return_5d", "volume_ratio", "volatility_5"]
+
+
+def _indicators(df):
+    df = df.copy()
+    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    for col in ("close", "volume", "change_pct"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    df = df.dropna(subset=["symbol", "trade_date", "change_pct"])
+    df = df[(df.close > 0) & (df.volume >= 0)].drop_duplicates(["symbol", "trade_date"], keep="last")
+    df = df.sort_values(["symbol", "trade_date"]).reset_index(drop=True)
+    groups = df.groupby("symbol")
+    ma5 = groups.close.transform(lambda s: s.rolling(5).mean())
+    ma10 = groups.close.transform(lambda s: s.rolling(10).mean())
+    df["ma5_bias"] = (df.close / ma5 - 1) * 100
+    df["ma10_bias"] = (df.close / ma10 - 1) * 100
+    df["ma_trend"] = (ma5 / ma10 - 1) * 100
+    df["return_5d"] = (df.close / groups.close.shift(5) - 1) * 100
+    avg_volume = groups.volume.transform(lambda s: s.rolling(5).mean())
+    df["volume_ratio"] = df.volume / avg_volume.mask(avg_volume == 0, 1)
+    df["volatility_5"] = groups.change_pct.transform(lambda s: s.rolling(5).std())
+    return df
 
 
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
-    """输入日线行情，按股票计算技术特征与次日预测标签（next_close / target）。"""
-    df = df.sort_values(["symbol", "trade_date"]).copy()
-    for col in ("open", "high", "low", "close", "volume", "change_pct"):
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+    """仅在训练时生成次日标签，同时记录标签日期以剔除跨分界线样本。"""
+    data = _indicators(df)
+    groups = data.groupby("symbol")
+    data["next_close"] = groups.close.shift(-1)
+    data["next_date"] = groups.trade_date.shift(-1)
+    data = data.dropna(subset=["next_close"]).copy()
+    data["target"] = (data.next_close > data.close).astype(int)
+    return data
 
-    close = df.groupby("symbol")["close"]
-    volume = df.groupby("symbol")["volume"]
-    change = df.groupby("symbol")["change_pct"]
 
-    # ---------- 特征（严格仅使用当日及历史数据，杜绝未来信息泄露） ----------
-    df["ma5"] = close.transform(lambda s: s.rolling(5).mean()).round(2)
-    df["volume_ratio"] = (df["volume"] / volume.transform(lambda s: s.rolling(5).mean())).round(2)
-    df["volatility_5"] = change.transform(lambda s: s.rolling(5).std()).round(2)
-
-    # ---------- 标签（仅作监督信号，绝不作为输入特征） ----------
-    df["next_close"] = close.shift(-1)
-    df = df[df["next_close"].notna()].copy()
-    df["target"] = (df["next_close"] > df["close"]).astype(int)  # 1=明天上涨，0=下跌或持平
-
-    return df
+def compute_latest_features(df: pd.DataFrame) -> dict | None:
+    """单股在线推理保留最新交易日，不依赖下一日标签。"""
+    if len(df) < 11 or not {"trade_date", "close", "volume", "change_pct"} <= set(df):
+        return None
+    data = _indicators(df.assign(symbol="single"))
+    if len(data) < 11:
+        return None
+    row = data.iloc[-1]
+    return {"as_of_date": row.trade_date, **{key: float(row[key]) for key in FEATURES}}

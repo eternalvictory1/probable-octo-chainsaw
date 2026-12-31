@@ -230,3 +230,47 @@
   - `fetched_at`：字符串或 `null`，抓取时间（`YYYY-MM-DD HH:MM:SS`）
   - `notice`：字符串，正常为空，降级或无新闻时返回提示语
 - **错误响应**：`404` `{"detail": "股票不存在"}`；`422` 代码长度非 6 位
+
+---
+
+## 13. 技术趋势参考
+
+`GET /api/stocks/{symbol}/trend` 接收已收录的 6 位数字代码，无查询参数。按日期升序使用最近 30 条日线，返回最新有效交易日的量价信号。切换 K 线周期不影响该窗口。刷新日线成功后重新查询。
+
+`up_probability` 为次日收盘高于当日收盘的模型概率，单位为百分比，保留一位小数。大于等于 55 为偏强，小于等于 45 为偏弱，区间内为震荡中性。`factors` 展示当日技术指标，`stance` 取 `up`、`down` 或 `flat`。各指标描述行情，不表示模型权重或因果贡献。量比使用含当日在内的 5 日平均成交量，均量为零时取 0。
+
+示例请求为 `GET /api/stocks/600519/trend`。以下为一次实测结果，行情更新或重新训练后会变化。
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "available": true,
+    "as_of_date": "2026-12-25",
+    "up_probability": 58.8,
+    "signal": "偏强",
+    "factors": [
+      {"label": "站上 MA5", "value": "+0.43%", "stance": "up"},
+      {"label": "MA5 > MA10", "value": "+0.80%", "stance": "up"},
+      {"label": "缩量", "value": "0.75x", "stance": "flat"},
+      {"label": "近 5 日", "value": "+0.99%", "stance": "up"}
+    ],
+    "model_meta": {
+      "model_name": "梯度提升树",
+      "accuracy": 0.5454545454545454,
+      "roc_auc": 0.5526497695852535,
+      "train_samples": 522,
+      "test_samples": 132,
+      "date_range": {
+        "train": ["2026-07-16", "2026-11-23"],
+        "test": ["2026-11-25", "2026-12-24"]
+      }
+    },
+    "disclaimer": "基于历史量价特征的统计参考，不构成任何投资建议"
+  }
+}
+```
+
+- `200` 且 `data.available=false` 时展示 `data.message`，不生成趋势判断。例如 `{"available":false,"message":"有效行情不足 11 个交易日，暂无法计算趋势"}`。模型不可用也按此格式降级。
+- `404` 返回 `{"detail":"股票不存在"}`。代码格式错误返回 `422`。

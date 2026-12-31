@@ -89,7 +89,8 @@ def build_train_test() -> tuple[pd.DataFrame, pd.DataFrame]:
     # 先按交易日列表顺序切分（shuffle=False），再按日期取行，确保同一交易日不会横跨训练/测试集
     dates = sorted(data["trade_date"].unique())
     train_dates, test_dates = train_test_split(dates, test_size=0.2, shuffle=False)
-    train = data[data["trade_date"].isin(train_dates)]
+    # 最后一个训练日的次日标签可能已跨入测试期，停牌股亦然。
+    train = data[data["trade_date"].isin(train_dates) & (data["next_date"] < test_dates[0])]
     test = data[data["trade_date"].isin(test_dates)]
 
     cols = ["symbol", "trade_date"] + FEATURES + ["next_close", "target"]

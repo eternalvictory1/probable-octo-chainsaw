@@ -21,6 +21,7 @@ from import_quotes import (
     seed_from_local_csvs, sync_stock,
 )
 from ml.sentiment import get_stock_sentiment
+from ml.trend_model import predict_stock_trend
 
 REFRESH_SLEEP_SECONDS = 2          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
@@ -390,6 +391,23 @@ def update_watchlist(update: WatchlistUpdate, symbol: str = Path(..., min_length
     if not update.is_default:
         evict_temp_stocks()
     return ok(row_to_dict(row), message="已加入自选" if update.is_default else "已取消自选")
+
+
+@app.get("/api/stocks/{symbol}/trend", summary="个股技术趋势参考")
+def stock_trend(symbol: str = Path(..., pattern=r"^[0-9]{6}$", description="6 位股票代码")):
+    """按最近 30 条日线估算次日偏强概率，返回量价信号和历史回测指标。
+
+    股票未收录时返回 404，有效行情不足 11 日或模型不可用时返回 available=false。
+    """
+    with engine.connect() as conn:
+        params = {"symbol": symbol}
+        if not conn.execute(text("SELECT 1 FROM stocks WHERE symbol=:symbol"), params).scalar():
+            raise HTTPException(404, detail="股票不存在")
+        rows = conn.execute(text("""
+            SELECT trade_date, close, volume, change_pct FROM daily_quotes
+            WHERE symbol=:symbol ORDER BY trade_date DESC LIMIT 30
+        """), params).mappings().all()
+    return ok(predict_stock_trend(rows[::-1]), message="ok")
 
 
 @app.get("/api/stocks/{symbol}/sentiment")

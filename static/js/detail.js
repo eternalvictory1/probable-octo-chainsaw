@@ -23,6 +23,7 @@ const state = {
   klineChart: null,
   detailVersion: 0,
   sentimentVersion: 0,
+  trendVersion: 0,
 };
 
 function formatVolume(value) {
@@ -371,6 +372,44 @@ function renderMarketPanel(stockCode) {
 
 // ==================== 主加载入口 ====================
 
+async function loadTrend(stockCode) {
+  const panel = document.getElementById("trend-panel");
+  if (!panel) return;
+  const version = ++state.trendVersion;
+  panel.setAttribute("aria-busy", "true");
+  const retry = panel.querySelector("button");
+  if (retry) retry.disabled = true;
+  try {
+    const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}/trend`);
+    if (version !== state.trendVersion) return;
+    if (!data.available) throw new Error(data.message || "趋势暂不可用");
+    const meta = data.model_meta;
+    const tone = data.signal === "偏强" ? "up" : data.signal === "偏弱" ? "down" : "flat";
+    const probability = escapeHtml(Number(data.up_probability).toFixed(1));
+    const factors = data.factors.map(({ label, value, stance }) => {
+      const color = ["up", "down"].includes(stance) ? stance : "flat";
+      return `<span class="badge ${color}">${escapeHtml(label)} ${escapeHtml(value)}</span>`;
+    }).join("");
+    panel.innerHTML = `
+      <div class="trend-summary">
+        <h3>技术趋势参考 <span class="badge ${tone}">${escapeHtml(data.signal)}</span></h3>
+        <div class="trend-chance">次日偏强概率 <strong>${probability}%</strong></div>
+        <progress class="${tone}" max="100" value="${probability}" aria-label="次日偏强概率"></progress>
+      </div>
+      <div class="trend-factors">${factors}</div>
+      <p>${escapeHtml(meta.model_name)}　历史回测准确率 ${escapeHtml((meta.accuracy * 100).toFixed(1))}%
+        / AUC ${escapeHtml(Number(meta.roc_auc).toFixed(3))}（${escapeHtml(meta.test_samples)} 条）
+       　数据截至 ${escapeHtml(data.as_of_date)}　${escapeHtml(data.disclaimer)}</p>`;
+  } catch (err) {
+    if (version !== state.trendVersion) return;
+    panel.innerHTML = `<h3>技术趋势参考</h3><div class="trend-factors">
+      ${escapeHtml(err.message)} <button type="button" class="action-link">重试</button></div>`;
+    panel.querySelector("button").onclick = () => loadTrend(stockCode);
+  } finally {
+    if (version === state.trendVersion) panel.setAttribute("aria-busy", "false");
+  }
+}
+
 async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
   const version = ++state.detailVersion;
   const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days: state.days });
@@ -426,6 +465,9 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
       <div class="kpi-card"><span class="card-label">综合情绪指数</span><strong class="muted-text">读取实时资讯中…</strong></div>
     </section>
 
+    <section class="panel trend-panel" id="trend-panel" aria-live="polite">
+      <h3>技术趋势参考</h3><div class="trend-factors">正在计算量价信号…</div>
+    </section>
     <section class="panel market-panel" id="market-panel"></section>
 
     <section class="panel news-panel" id="news-panel">
@@ -463,6 +505,7 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
     refresh.textContent = "刷新中…";
     try {
       await request(`/api/stocks/${encodeURIComponent(stockCode)}/sync`, { force: true }, { method: "POST" });
+      loadTrend(stockCode);
       await loadDetail(stockCode, { reloadSentiment: false });
       notice.textContent = "已刷新至最新交易日行情";
       refresh.disabled = false;
@@ -475,6 +518,7 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
   };
 
   renderMarketPanel(stockCode);
+  loadTrend(stockCode);
   if (reloadSentiment) {
     loadSentiment(stockCode, false);
   } else if (state.sentiment) {

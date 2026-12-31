@@ -126,6 +126,12 @@ header {
   flex-shrink: 0;
 }
 
+.brand-avatar {
+  object-fit: cover;
+  object-position: 55% 35%;
+  background: #0f172a;
+}
+
 .brand-title-row {
   display: flex;
   align-items: center;
@@ -239,6 +245,84 @@ main {
   max-width: 1140px;
   margin: 24px auto 32px;
   padding: 0 20px;
+}
+
+/* ==================== 大盘指数卡片 ==================== */
+.indices {
+  margin-bottom: 20px;
+}
+
+.indices-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.indices-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.indices-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.indices-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+
+.index-card {
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.index-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-hover);
+}
+
+.index-card.is-up {
+  background: var(--up-bg);
+}
+
+.index-card.is-down {
+  background: var(--down-bg);
+}
+
+.index-card .index-name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.index-card .index-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.index-card .index-change {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.index-card .error {
+  margin: 0;
+  font-size: 13px;
 }
 
 /* ==================== 统计卡片 ==================== */

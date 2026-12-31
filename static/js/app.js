@@ -15,6 +15,56 @@ let statsVersion = 0;
 let listVersion = 0;
 let statusVersion = 0;
 let refreshBusy = false;
+let indicesVersion = 0;
+
+// ==================== 大盘指数（上证 / 深证成指 / 创业板指 / 沪深300） ====================
+function renderIndices(data) {
+  const grid = document.getElementById("indices-grid");
+  const meta = document.getElementById("indices-meta");
+  if (!grid || !meta) return;
+  const indices = data.indices || [];
+  if (!indices.length) {
+    grid.innerHTML = `
+      <div class="index-card">
+        <span class="index-name">大盘指数</span>
+        <p class="error">${escapeHtml(data.notice || "暂无指数行情")}</p>
+      </div>`;
+    meta.textContent = "";
+    return;
+  }
+  grid.innerHTML = indices.map((item) => {
+    const cls = pctClass(item.change_pct);
+    const change = Number(item.change);
+    const changeText = `${change > 0 ? "+" : ""}${change.toFixed(2)} ${formatPct(item.change_pct)}`;
+    return `
+      <div class="index-card is-${cls}">
+        <span class="index-name">${escapeHtml(item.name)}</span>
+        <strong class="index-value ${cls}">${Number(item.price).toFixed(2)}</strong>
+        <span class="index-change ${cls}">${changeText}</span>
+      </div>`;
+  }).join("");
+  const source = data.cached ? "缓存数据" : "实时行情";
+  meta.textContent = `${source}${data.fetched_at ? ` · 更新于 ${data.fetched_at}` : ""}${data.notice ? ` · ${data.notice}` : ""}`;
+}
+
+async function loadIndices({ rethrow = false, refresh = false } = {}) {
+  const version = ++indicesVersion;
+  try {
+    const data = await request("/api/market/indices", refresh ? { refresh: true } : {});
+    if (version !== indicesVersion) return;
+    renderIndices(data);
+  } catch (err) {
+    if (version === indicesVersion) {
+      document.getElementById("indices-grid").innerHTML = `
+        <div class="index-card">
+          <span class="index-name">大盘指数</span>
+          <p class="error">加载失败：${escapeHtml(err.message)}</p>
+        </div>`;
+      document.getElementById("indices-meta").textContent = "";
+    }
+    if (rethrow) throw err;
+  }
+}
 
 function syncIndustryOptions(byIndustry) {
   const current = industrySelect.value;
@@ -297,7 +347,7 @@ async function handleRefreshClick() {
       (data.latest_date ? `，数据截至 ${data.latest_date}` : "") +
       (failures.length ? `（${failures.join("；")}）` : "");
     try {
-      await Promise.all([loadStats({ rethrow: true }), loadStocks({ rethrow: true })]);
+      await Promise.all([loadStats({ rethrow: true }), loadStocks({ rethrow: true }), loadIndices({ refresh: true })]);
     } catch (reloadErr) {
       notice += `；但页面数据重载失败：${reloadErr.message}`;
     }
@@ -339,3 +389,4 @@ document.getElementById("btn-refresh").addEventListener("click", handleRefreshCl
 loadStats();
 loadStocks();
 loadRefreshStatus();
+loadIndices();

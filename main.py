@@ -17,7 +17,7 @@ from sqlalchemy import bindparam, text
 
 from database import INSERT_STOCK_SQL, engine, init_db
 from import_quotes import (
-    CATALOG_PATH, SEED_SYMBOLS, evict_temp_stocks, market_symbol_for,
+    CATALOG_PATH, SEED_SYMBOLS, evict_temp_stocks, fetch_market_indices, market_symbol_for,
     seed_from_local_csvs, sync_stock,
 )
 from ml.sentiment import get_stock_sentiment
@@ -451,6 +451,12 @@ def get_stock(
         h["ma10"] = round(sum(closes[i - 9:i + 1]) / 10, 2) if i >= 9 else None
 
     return ok({"stock": row_to_dict(stock), "history": history[-days:]})
+
+
+@app.get("/api/market/indices")
+def market_indices(refresh: bool = Query(False, description="是否忽略 60 秒缓存强制刷新")):
+    """获取大盘指数实时行情（上证指数、深证成指、创业板指、沪深300；60 秒内存缓存，异常自动回退）。"""
+    return ok(fetch_market_indices(force=refresh))
 
 
 @app.get("/api/stats")

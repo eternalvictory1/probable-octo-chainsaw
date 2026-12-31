@@ -242,7 +242,13 @@
 
 `GET /api/stocks/{symbol}/trend` 接收已收录的 6 位数字代码，无查询参数。按日期升序使用最近 30 条日线，返回最新有效交易日的量价信号。切换 K 线周期不影响该窗口。刷新日线成功后重新查询。
 
-`up_probability` 为次日收盘高于当日收盘的模型概率，单位为百分比，保留一位小数。大于等于 55 为偏强，小于等于 45 为偏弱，区间内为震荡中性。`factors` 展示当日技术指标，`stance` 取 `up`、`down` 或 `flat`。各指标描述行情，不表示模型权重或因果贡献。量比使用含当日在内的 5 日平均成交量，均量为零时取 0。
+`up_probability` 为次日收盘高于当日的模型概率，按百分比保留一位小数。后端以舍入前概率判档，≥55% 为偏强，≤45% 为偏弱，其余为震荡中性。临界值请直接使用 `signal`。`factors` 展示均线位置、均线排列、量比、5 日动量和 RSI(6)，`stance` 取 `up`、`down` 或 `flat`。量比使用含当日在内的 5 日平均成交量，均量为零时取 0。RSI ≥70 标记超买，≤30 标记超卖，其余为中性。
+
+至少需要 21 条有效日线。`model_meta` 为整个模型的时间回测指标，适用于所有查询股票。
+
+- `signal_samples` 为偏强或偏弱的测试样本数。除以 `test_samples` 可得信号覆盖率。
+- `signal_accuracy` 为上述样本中方向判断正确的比例，范围为 0 到 1。偏强对应次日上涨，偏弱对应持平或下跌。没有明确信号时返回 `null`。
+- `accuracy` 和 `roc_auc` 使用全部测试样本，包括震荡中性。测试集参与选模。
 
 示例请求为 `GET /api/stocks/600519/trend`。以下为一次实测结果，行情更新或重新训练后会变化。
 
@@ -253,23 +259,26 @@
   "data": {
     "available": true,
     "as_of_date": "2026-12-25",
-    "up_probability": 58.8,
+    "up_probability": 55.3,
     "signal": "偏强",
     "factors": [
       {"label": "站上 MA5", "value": "+0.43%", "stance": "up"},
       {"label": "MA5 > MA10", "value": "+0.80%", "stance": "up"},
       {"label": "缩量", "value": "0.75x", "stance": "flat"},
-      {"label": "近 5 日", "value": "+0.99%", "stance": "up"}
+      {"label": "近 5 日", "value": "+0.99%", "stance": "up"},
+      {"label": "RSI 超买", "value": "73.9", "stance": "up"}
     ],
     "model_meta": {
-      "model_name": "梯度提升树",
-      "accuracy": 0.5454545454545454,
-      "roc_auc": 0.5526497695852535,
-      "train_samples": 522,
-      "test_samples": 132,
+      "model_name": "随机森林",
+      "accuracy": 0.4774774774774775,
+      "roc_auc": 0.5267973856209152,
+      "signal_samples": 68,
+      "signal_accuracy": 0.5147058823529411,
+      "train_samples": 483,
+      "test_samples": 111,
       "date_range": {
-        "train": ["2026-07-16", "2026-11-23"],
-        "test": ["2026-11-25", "2026-12-24"]
+        "train": ["2026-07-30", "2026-11-27"],
+        "test": ["2026-12-01", "2026-12-29"]
       }
     },
     "disclaimer": "基于历史量价特征的统计参考，不构成任何投资建议"
@@ -277,7 +286,7 @@
 }
 ```
 
-- `200` 且 `data.available=false` 时展示 `data.message`，不生成趋势判断。例如 `{"available":false,"message":"有效行情不足 11 个交易日，暂无法计算趋势"}`。模型不可用也按此格式降级。
+- `200` 且 `data.available=false` 时展示 `data.message`，不生成趋势判断。例如 `{"available":false,"message":"有效行情不足 21 个交易日，暂无法计算趋势"}`。模型不可用也按此格式降级。
 - `404` 返回 `{"detail":"股票不存在"}`。代码格式错误返回 `422`。
 
 ---

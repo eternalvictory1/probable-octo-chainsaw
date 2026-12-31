@@ -384,6 +384,9 @@ async function loadTrend(stockCode) {
     if (version !== state.trendVersion) return;
     if (!data.available) throw new Error(data.message || "趋势暂不可用");
     const meta = data.model_meta;
+    const signalStats = meta.signal_accuracy != null && meta.signal_samples > 0
+      ? `<strong>明确信号胜率 ${escapeHtml((meta.signal_accuracy * 100).toFixed(1))}%（${escapeHtml(meta.signal_samples)}/${escapeHtml(meta.test_samples)} 条）</strong> · `
+      : "";
     const tone = data.signal === "偏强" ? "up" : data.signal === "偏弱" ? "down" : "flat";
     const probability = escapeHtml(Number(data.up_probability).toFixed(1));
     const factors = data.factors.map(({ label, value, stance }) => {
@@ -397,8 +400,8 @@ async function loadTrend(stockCode) {
         <progress class="${tone}" max="100" value="${probability}" aria-label="次日偏强概率"></progress>
       </div>
       <div class="trend-factors">${factors}</div>
-      <p>${escapeHtml(meta.model_name)}　历史回测准确率 ${escapeHtml((meta.accuracy * 100).toFixed(1))}%
-        / AUC ${escapeHtml(Number(meta.roc_auc).toFixed(3))}（${escapeHtml(meta.test_samples)} 条）
+        <p>${escapeHtml(meta.model_name)}　历史回测　${signalStats}全量准确率 ${escapeHtml((meta.accuracy * 100).toFixed(1))}%
+          · AUC ${escapeHtml(Number(meta.roc_auc).toFixed(3))}
        　数据截至 ${escapeHtml(data.as_of_date)}　${escapeHtml(data.disclaimer)}</p>`;
   } catch (err) {
     if (version !== state.trendVersion) return;

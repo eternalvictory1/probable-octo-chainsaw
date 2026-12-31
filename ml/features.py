@@ -3,7 +3,9 @@ import numpy as np
 import pandas as pd
 
 FEATURES = ["ma5_bias", "ma10_bias", "ma_trend", "change_pct",
-            "return_5d", "volume_ratio", "volatility_5"]
+            "return_5d", "volume_ratio", "volatility_5",
+            "ma20_bias", "return_10d", "pos_10", "rsi_6"]
+MIN_HISTORY = 21
 
 
 def _indicators(df):
@@ -24,6 +26,20 @@ def _indicators(df):
     avg_volume = groups.volume.transform(lambda s: s.rolling(5).mean())
     df["volume_ratio"] = df.volume / avg_volume.mask(avg_volume == 0, 1)
     df["volatility_5"] = groups.change_pct.transform(lambda s: s.rolling(5).std())
+    ma20 = groups.close.transform(lambda s: s.rolling(20).mean())
+    df["ma20_bias"] = (df.close / ma20 - 1) * 100
+    df["return_10d"] = (df.close / groups.close.shift(10) - 1) * 100
+    low = groups.close.transform(lambda s: s.rolling(10).min())
+    high = groups.close.transform(lambda s: s.rolling(10).max())
+    span = high - low
+    df["pos_10"] = ((df.close - low) / span.mask(span == 0)).mask(span == 0, 0.5)
+
+    # 只对真实横盘窗口取中性值，窗口未满时保留缺失值。
+    delta = groups.close.diff()
+    gain = delta.clip(lower=0).groupby(df.symbol).transform(lambda s: s.rolling(6).mean())
+    loss = (-delta).clip(lower=0).groupby(df.symbol).transform(lambda s: s.rolling(6).mean())
+    total = gain + loss
+    df["rsi_6"] = (gain / total.mask(total == 0) * 100).mask(total == 0, 50.0)
     return df
 
 
@@ -40,10 +56,10 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def compute_latest_features(df: pd.DataFrame) -> dict | None:
     """单股在线推理保留最新交易日，不依赖下一日标签。"""
-    if len(df) < 11 or not {"trade_date", "close", "volume", "change_pct"} <= set(df):
+    if len(df) < MIN_HISTORY or not {"trade_date", "close", "volume", "change_pct"} <= set(df):
         return None
     data = _indicators(df.assign(symbol="single"))
-    if len(data) < 11:
+    if len(data) < MIN_HISTORY:
         return None
     row = data.iloc[-1]
     return {"as_of_date": row.trade_date, **{key: float(row[key]) for key in FEATURES}}

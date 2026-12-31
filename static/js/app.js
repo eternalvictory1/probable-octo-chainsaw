@@ -540,7 +540,7 @@ async function handleRefreshClick() {
   if (refreshBusy) return;
   ++statusVersion;
   refreshBusy = true;
-  setRefreshUI("更新中…", true, "正在逐只拉取自选股最新日线，请勿关闭页面…");
+  setRefreshUI("更新中…", true, "正在逐只拉取全部已收录股票最新日线，请勿关闭页面…");
 
   let notice;
   try {

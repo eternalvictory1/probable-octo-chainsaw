@@ -148,7 +148,7 @@ def import_local_csv(symbol, market_symbol, name, industry, is_default=None):
     try:
         raw = pd.read_csv(path, dtype={"volume": str})
         quotes = clean_quotes(raw, symbol)
-        save_quotes(symbol, name, industry, quotes, is_default=is_default)
+        save_quotes(symbol, name, industry, quotes, is_default=is_default, touch_viewed=touch_viewed)
     except Exception as exc:
         print(f"{market_symbol} 本地 CSV 导入失败：{type(exc).__name__} {str(exc)[:200]}", flush=True)
         return 0
@@ -170,7 +170,7 @@ def seed_from_local_csvs():
 
 
 def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise_errors=False,
-               save_csv=True, is_default=None):
+               save_csv=True, is_default=None, touch_viewed=True):
     """同步单只股票，按需保存 CSV。成功返回交易日数，失败返回 0。
 
     默认行为（命令行导入）：联网失败时自动回退本地 CSV，保证离线也能用。
@@ -220,7 +220,7 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
                     industry = value
             except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
                 pass
-        save_quotes(symbol, name, industry, quotes, is_default=is_default)
+        save_quotes(symbol, name, industry, quotes, is_default=is_default, touch_viewed=touch_viewed)
     except Exception as exc:
         if raise_errors:
             raise

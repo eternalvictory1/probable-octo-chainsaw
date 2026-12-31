@@ -162,17 +162,27 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(quotes.evict_temp_stocks(max_temp=0), ["000003", "000001"])
         self.assertEqual(self.rows("SELECT symbol FROM daily_quotes"), [("600519",)])
 
-    def test_sync_evicts_oldest_and_refresh_only_updates_watchlist(self):
+    def test_sync_evicts_oldest_and_refresh_updates_all_preserving_state(self):
         self.add("000003")
-        self.add("000002", True)
+        self.add("000002", True, "2025-01-01")
         with patch.object(quotes, "DEFAULT_MAX_TEMP_STOCKS", 1):
             result = self.client.post("/api/stocks/000001/sync").json()["data"]
         self.assertEqual(result["evicted"], ["000003"])
+        before_views = dict(self.rows("SELECT symbol, last_viewed_at FROM stocks"))
+
+        # 默认更新全部已收录股票（自选 + 临时收录），不改变自选状态与最近浏览时间
         response = self.client.post("/api/stocks/refresh").json()["data"]
-        self.assertEqual((response["total"], response["success"]), (1, 1))
-        self.assertEqual(self.sina.call_args.kwargs["symbol"], "sz000002")
+        self.assertEqual((response["total"], response["success"]), (2, 2))
+        self.assertEqual([item["symbol"] for item in response["results"]], ["000002", "000001"])
+        self.assertEqual(dict(self.rows("SELECT symbol, is_default FROM stocks")), {"000001": 0, "000002": 1})
+        self.assertEqual(dict(self.rows("SELECT symbol, last_viewed_at FROM stocks")), before_views)
         self.assertEqual(list(quotes.DATA_DIR.iterdir()), [self.catalog])
         self.assertTrue(self.client.get("/api/stocks/refresh/status").json()["data"]["last_updated_today"])
+
+        # 显式传 only_default=true 时仅更新自选股
+        watch_only = self.client.post("/api/stocks/refresh", params={"force": "true", "only_default": "true"}).json()["data"]
+        self.assertEqual((watch_only["total"], watch_only["success"]), (1, 1))
+        self.assertEqual(watch_only["results"][0]["symbol"], "000002")
 
     def test_invalid_unknown_short_empty_and_network_errors(self):
         for symbol, status in (("100099", 422), ("00000", 422), ("000009", 404)):

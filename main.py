@@ -23,7 +23,7 @@ from import_quotes import (
 from ml.sentiment import get_stock_sentiment
 from ml.trend_model import predict_stock_trend
 
-REFRESH_SLEEP_SECONDS = 2          # 两次新浪请求之间的间隔，防止触发限流
+REFRESH_SLEEP_SECONDS = 1          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
 _symbol_locks = {}
 
@@ -284,23 +284,25 @@ def refresh_status():
 @app.post("/api/stocks/refresh")
 def refresh_all_stocks(
     force: bool = Query(False, description="忽略“今天已更新过”的限制强制重跑（仅调试/验收用）"),
+    only_default: bool = Query(False, description="是否仅刷新常驻自选股；默认 false 刷新全部已收录股票"),
 ):
-    """逐只在线拉取自选股的最新日线（每只间隔 2 秒，默认每日限成功一次）。"""
+    """逐只在线拉取已收录股票的最新日线（每只间隔 1 秒，默认每日限成功一次，不改变自选与最近浏览顺序）。"""
     if not _refresh_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="正在更新中，请勿重复点击")
 
     try:
         with engine.connect() as conn:
             done = _today_success_record(conn)
+            where_sql = " WHERE is_default = 1" if only_default else ""
             rows = conn.execute(text(
-                "SELECT symbol, name, industry FROM stocks WHERE is_default = 1 ORDER BY symbol"
+                f"SELECT symbol, name, industry FROM stocks{where_sql} ORDER BY is_default DESC, symbol ASC"
             )).fetchall()
 
         if not force and done is not None:
             at = _format_dt(done.refreshed_at, "%H:%M")
             raise HTTPException(status_code=429, detail=f"今日已更新过（{at}），请勿重复点击，明天再试")
         if not rows:
-            raise HTTPException(status_code=404, detail="暂无自选股可更新")
+            raise HTTPException(status_code=404, detail="暂无自选股可更新" if only_default else "暂无已收录股票可更新")
 
         results = []
         for index, row in enumerate(rows):
@@ -311,7 +313,9 @@ def refresh_all_stocks(
                 with _symbol_locks.setdefault(row.symbol, threading.Lock()):
                     count = sync_stock(
                         row.symbol, market_symbol, row.name, row.industry,
-                        allow_fallback=False, raise_errors=True, save_csv=row.symbol in SEED_SYMBOLS,
+                        allow_fallback=False, raise_errors=True,
+                        save_csv=row.symbol in SEED_SYMBOLS,
+                        is_default=None, touch_viewed=False,
                     )
                 if not count:
                     raise ValueError("未获取到有效行情")

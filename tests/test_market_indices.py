@@ -3,8 +3,11 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+from fastapi.testclient import TestClient
+
 with patch.dict(os.environ, DB_URL="sqlite://"):
     import import_quotes as quotes
+    import main
 
 SAMPLE = """var hq_str_s_sh000001="上证指数,3580.1198,-3.4487,-0.10,1523773,18198878";
 var hq_str_s_sz399001="深证成指,10385.04,60.859,0.59,188158900,24124937";
@@ -75,10 +78,25 @@ class MarketIndexTests(unittest.TestCase):
             'var hq_str_s_sh000001="上证指数,0,0,0,0,0";\n'
             'var hq_str_s_sz399001="深证成指,10385.04,60.859,0.59,1,2";\n'
             'var hq_str_s_sz399006="创业板指,abc,def,ghi,1,2";\n'
+            'var hq_str_s_sh000300="沪深300,nan,inf,-inf,1,2";\n'
         )
         with patch.object(quotes.requests, "get", return_value=mock_response(bad)):
             data = quotes.fetch_market_indices(force=True)
         self.assertEqual([item["code"] for item in data["indices"]], ["sz399001"])
+
+    def test_api_endpoint_and_refresh_param(self):
+        client = TestClient(main.app)
+        with patch.object(quotes.requests, "get", return_value=mock_response()) as mocked:
+            r1 = client.get("/api/market/indices")
+            r2 = client.get("/api/market/indices")
+            r3 = client.get("/api/market/indices", params={"refresh": "true"})
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["code"], 0)
+        self.assertEqual(len(r1.json()["data"]["indices"]), 4)
+        self.assertFalse(r1.json()["data"]["cached"])
+        self.assertTrue(r2.json()["data"]["cached"])
+        self.assertFalse(r3.json()["data"]["cached"])
+        self.assertEqual(mocked.call_count, 2)
 
 
 if __name__ == "__main__":

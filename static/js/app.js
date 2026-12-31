@@ -34,8 +34,9 @@ function renderIndices(data) {
   }
   grid.innerHTML = indices.map((item) => {
     const cls = pctClass(item.change_pct);
-    const change = Number(item.change);
-    const changeText = `${change > 0 ? "+" : ""}${change.toFixed(2)} ${formatPct(item.change_pct)}`;
+    const change = Number(item.change) || 0;
+    const pct = Number(item.change_pct) || 0;
+    const changeText = `${change > 0 ? "+" : ""}${change.toFixed(2)} ${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`;
     return `
       <div class="index-card is-${cls}">
         <span class="index-name">${escapeHtml(item.name)}</span>

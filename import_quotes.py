@@ -3,6 +3,7 @@
 与离线 ETL 共用 etl/quote_cleaner.py 的日线清洗规则：
 先用全量原始日线算出真实涨跌幅，再截取每股最近 120 个交易日写入数据库。
 """
+import math
 import os
 import re
 import sys
@@ -262,7 +263,7 @@ def _parse_market_indices(text):
             price, change, change_pct = float(parts[1]), float(parts[2]), float(parts[3])
         except ValueError:
             continue
-        if price <= 0:
+        if not all(math.isfinite(v) for v in (price, change, change_pct)) or price <= 0:
             continue
         found[code] = {
             "code": code,
@@ -284,7 +285,7 @@ def fetch_market_indices(force=False):
         fresh = cached and (time.monotonic() - _index_cache["monotonic"] < INDEX_CACHE_SECONDS)
         if fresh and not force:
             return {
-                "indices": cached,
+                "indices": [dict(item) for item in cached],
                 "fetched_at": _index_cache["fetched_at"],
                 "cached": True,
                 "notice": "",
@@ -313,7 +314,7 @@ def fetch_market_indices(force=False):
             fetched_at = _index_cache["fetched_at"]
         if cached:
             return {
-                "indices": cached,
+                "indices": [dict(item) for item in cached],
                 "fetched_at": fetched_at,
                 "cached": True,
                 "notice": "实时指数源暂不可用，已展示上次获取的数据",

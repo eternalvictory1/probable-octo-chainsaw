@@ -1214,3 +1214,47 @@ footer.site-footer {
     padding: 0 14px;
   }
 }
+
+/* 次日趋势与同日量价信号 */
+.trend-panel {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 2fr;
+  align-items: center;
+  gap: 12px 26px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.trend-panel h3, .trend-chance, .trend-factors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.trend-panel h3, .trend-chance { justify-content: space-between; margin: 0; }
+.trend-chance, .trend-factors { color: var(--text-secondary); font-size: 13px; }
+.trend-chance strong { color: var(--text); font-size: 26px; }
+.trend-panel progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--flat);
+  color-scheme: light dark;
+}
+.trend-panel progress.up { accent-color: var(--up); }
+.trend-panel progress.down { accent-color: var(--down); }
+.trend-panel p {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+@media (max-width: 700px) {
+  .trend-panel { grid-template-columns: 1fr; padding: 14px; }
+  .trend-factors .badge { font-size: 12px; padding: 4px 8px; }
+}

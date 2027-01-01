@@ -21,6 +21,7 @@ if __name__ == "__main__":
 
 import database
 from ml.features import FEATURES, MIN_HISTORY, add_features, compute_latest_features
+from ml.model_versions import now_cn, register, register_existing
 
 MODEL_PATH = ROOT / "data" / "model" / "trend_model.joblib"
 DISCLAIMER = "基于历史量价特征的统计参考，不构成任何投资建议"
@@ -63,16 +64,23 @@ def _select_model(scores):
     return max(eligible or candidates, key=lambda name: scores[name]["roc_auc"])
 
 
-def train_model(model_path=MODEL_PATH):
-    with database.engine.connect() as conn:
-        raw = pd.read_sql(text("SELECT symbol, trade_date, close, volume, change_pct FROM daily_quotes"), conn)
-    train, test = split_by_date(add_features(raw).dropna(subset=FEATURES))
-    models = {
+def candidates():
+    """每轮返回全新模型，避免复用已拟合的标准化器和分类器。"""
+    return {
         "多数类基线": DummyClassifier(strategy="most_frequent", random_state=42),
         "逻辑回归": make_pipeline(StandardScaler(), LogisticRegression(random_state=42, max_iter=500)),
         "随机森林": RandomForestClassifier(n_estimators=100, max_depth=5, min_samples_leaf=5, random_state=42),
         "梯度提升树": GradientBoostingClassifier(n_estimators=60, max_depth=2, random_state=42),
     }
+
+
+def train_model(model_path=MODEL_PATH):
+    # 排除当日尚未收盘或可能为盘中缓存的日线，记录实际使用到的最晚标签日。
+    with database.engine.connect() as conn:
+        raw = pd.read_sql(text("SELECT symbol, trade_date, close, volume, change_pct FROM daily_quotes "
+                               "WHERE trade_date < :today"), conn, params={"today": now_cn().date().isoformat()})
+    train, test = split_by_date(add_features(raw).dropna(subset=FEATURES))
+    models = candidates()
     scores = {}
     for name, model in models.items():
         model.fit(train[FEATURES], train.target)
@@ -82,6 +90,8 @@ def train_model(model_path=MODEL_PATH):
     winner = models[best]
     estimator = winner.steps[-1][1] if hasattr(winner, "steps") else winner
     bundle = {
+        "trained_at": now_cn().isoformat(), "label_through": str(test.next_date.max()),
+        "baseline_up": int(train.target.mean() > .5),
         "model": winner, "features": FEATURES, "model_name": best,
         "model_name_en": type(estimator).__name__, **scores[best],
         "baseline_accuracy": scores["多数类基线"]["accuracy"], "comparison": scores,
@@ -91,12 +101,14 @@ def train_model(model_path=MODEL_PATH):
     }
     path = Path(model_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    register_existing(path)
     # 同目录原子替换，避免服务读到训练过程中尚未写完的文件。
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         temp = Path(tmp.name)
     try:
         with temp.open("wb") as out:
             joblib.dump(bundle, out, compress=3)
+        register(temp, bundle)
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
@@ -149,7 +161,11 @@ def predict_stock_trend(quotes, model_path=MODEL_PATH):
         return {"available": False, "message": "趋势模型暂不可用，请检查历史样本或重新训练后重试"}
     keys = ("model_name", "accuracy", "roc_auc", "signal_accuracy", "signal_samples",
             "train_samples", "test_samples", "date_range")
+    now = now_cn()
+    reference_only = (x["as_of_date"] != now.date().isoformat() or now.hour < 15
+                      or (bundle.get("label_through") or x["as_of_date"]) >= x["as_of_date"])
     return {
+        "reference_only": reference_only,
         "available": True, "as_of_date": x["as_of_date"], "up_probability": round(probability * 100, 1),
         "signal": "偏强" if probability >= STRONG else "偏弱" if probability <= WEAK else "震荡中性",
         "factors": _factors(x), "model_meta": {k: bundle[k] for k in keys}, "disclaimer": DISCLAIMER,

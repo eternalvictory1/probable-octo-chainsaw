@@ -28,6 +28,8 @@ if str(BASE_DIR) not in sys.path:
 
 from database import INSERT_NEWS_SQL, engine
 from import_quotes import market_symbol_for
+from ml.live_archive import archive_news
+from ml.news_archive import SHANGHAI
 
 TEXT_DIR = BASE_DIR / "data" / "text"
 DICT_PATH = TEXT_DIR / "sentiment_dict.json"
@@ -268,6 +270,7 @@ def _save_news(symbol: str, items: list[dict], fetched_at: datetime) -> None:
     stamp = fetched_at.strftime("%Y-%m-%d %H:%M:%S")
     records = [{**item, "fetched_at": stamp} for item in items]
     with engine.begin() as conn:
+        archive_news(conn, records)
         conn.execute(text("DELETE FROM stock_news WHERE symbol = :symbol"), {"symbol": symbol})
         if records:
             conn.execute(text(INSERT_NEWS_SQL), records)
@@ -327,14 +330,14 @@ def get_stock_sentiment(symbol: str, stock_name: str = "", force_refresh: bool =
         fresh = (
             bool(cached_news)
             and fetched_at is not None
-            and (datetime.now() - fetched_at) < timedelta(hours=NEWS_CACHE_HOURS)
+            and (datetime.now(SHANGHAI).replace(tzinfo=None) - fetched_at) < timedelta(hours=NEWS_CACHE_HOURS)
         )
         if fresh and not force_refresh:
             return _build_sentiment_payload(symbol, stock_name, cached_news, True, fetched_at)
 
         try:
             raw_items = fetch_sina_news(symbol)
-            now = datetime.now()
+            now = datetime.now(SHANGHAI).replace(tzinfo=None)
             if raw_items:
                 _save_news(symbol, raw_items, now)
             elif cached_news:

@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>个股复盘助手</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem("stock_theme") || "light";</script>
+<style>
+:root { color-scheme:light dark; --bg:#f3f5f8; --card:white; --ink:#15273b; --muted:#56687b;
+  --edge:#dfe5eb; --accent:#2150bd; --tint:#edf3ff; --up:#b63242; --down:#00745a; --warn:#95600d }
+:root[data-theme="light"] { color-scheme:light }
+:root[data-theme="dark"] { color-scheme:dark; --bg:#101721; --card:#182331; --ink:#eaf0fa; --muted:#abbacf; --edge:#324459;
+  --accent:#96baff; --tint:#203654; --up:#ff909b; --down:#68dabe; --warn:#ffcf77 }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums }
+main { max-width:1100px; padding:26px 22px; margin:auto }
+header,.line,form,.tags { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header,.line { justify-content:space-between }
+h1,h2,h3,p { margin:0 }
+h1 { font-size:21px }
+h2 { font-size:24px }
+h3 { font-size:16px }
+small,.sub,footer { font-size:13px; color:var(--muted) }
+form { padding:18px 0; align-items:end }
+label { display:grid; flex:1; gap:4px; color:var(--muted); font-size:13px }
+select,button { font:15px system-ui; background:var(--card); border:1px solid var(--edge);
+  color:var(--ink); border-radius:9px; padding:0 12px; height:42px; min-width:0 }
+button { background:#2456c6; color:white; cursor:pointer; padding-inline:24px; font-weight:600 }
+button:hover { background:#173f9b }
+section,aside { border:1px solid var(--edge); background:var(--card); border-radius:16px; padding:20px 22px }
+article,.grid { display:grid; gap:14px }
+.grid { grid-template-columns:1fr 1fr }
+aside { background:var(--tint); border-color:transparent }
+aside p { margin-top:8px }
+strong,.accent,a:hover { color:var(--accent) }
+.tags { gap:6px }
+.tag { font-size:13px; color:var(--muted); background:var(--bg); border-radius:7px; padding:3px 9px }
+.up { color:var(--up) }
+.down { color:var(--down) }
+.warn { color:var(--warn) }
+.value { font-size:30px; font-weight:650; margin:7px 0 10px }
+.value small { font-weight:400; margin-left:9px }
+.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:12px 0 }
+.stats b { font-size:23px; display:block }
+.item { border-top:1px solid var(--edge); margin-top:12px; padding-top:12px; overflow-wrap:anywhere }
+a { color:inherit; text-decoration:none }
+.item .tags { margin-top:6px }
+ul { margin:8px 0 0; padding-left:19px; color:var(--muted); font-size:14px }
+footer { text-align:center; padding:4px }
+[hidden] { display:none }
+.modes { display:flex; background:var(--tint); border-radius:12px; padding:4px; margin-top:18px }
+.modes button { flex:1; background:transparent; border:0; color:var(--muted) }
+.modes button[aria-pressed=true] { background:var(--card); color:var(--accent); box-shadow:0 1px 4px #0001 }
+#mode-note { margin-top:8px }
+#refresh-news { background:var(--tint); color:var(--accent); border:0; font-size:14px; padding:0 12px; height:34px }
+summary { cursor:pointer; font-weight:600; color:var(--accent) }
+#ledger { overflow-wrap:anywhere }
+#ledger a { color:var(--accent) }
+@media(max-width:720px) {
+  main { padding:15px 12px }
+  section,aside { padding:15px }
+  .grid { grid-template-columns:1fr }
+  .stats { grid-template-columns:1fr 1fr }
+  label { flex:1 1 43%; min-width:0 }
+  select { width:100%; padding-inline:5px; font-size:14px }
+  button { flex:auto }
+  h2 { font-size:20px }
+}
+</style>
+<link rel="stylesheet" href="/review/agent.css?v=2">
+</head>
+<body>
+<main>
+<header><h1>个股 AI 复盘</h1><small>北京时间</small><a class="accent" href="/">← 返回行情看板</a></header>
+<nav class="modes" aria-label="分析模式">
+  <button type="button" id="latest" aria-pressed="true">最新分析</button>
+  <button type="button" id="past" aria-pressed="false">历史复盘</button>
+</nav>
+<p class="sub" id="mode-note"></p>
+<form id="controls">
+  <label id="sourceLabel" hidden>历史来源<select id="mode"><option value="history">线上留档</option><option value="replay">开发期回放</option></select></label>
+  <label>股票<select id="stock"></select></label>
+  <label id="dateLabel" hidden>复盘交易日<select id="day"></select></label>
+  <button id="reload">重新分析</button>
+</form>
+<div role="status" id="status"></div>
+<article id="report" hidden>
+  <aside>
+    <div class="line"><h2 id="title"></h2><strong id="verdict"></strong></div>
+    <div class="sub" id="source"></div><p id="reason"></p>
+  </aside>
+  <section id="agent"></section>
+  <div class="grid">
+    <section>
+      <div class="line"><h3 id="technical-title">技术趋势</h3><b id="signal"></b></div>
+      <div class="value" id="prob"></div><p class="sub" id="model"></p>
+      <div class="tags" id="factors" style="margin-top:12px"></div>
+    </section>
+    <section>
+      <div class="line"><h3>标题情绪</h3><b id="mood"></b></div>
+      <div class="value" id="score"></div><p id="news-note"></p><p class="sub" id="range"></p>
+      <div class="tags" id="counts" style="margin-top:12px"></div>
+      <button type="button" id="refresh-news" hidden>刷新最新资讯</button>
+    </section>
+  </div>
+  <section>
+    <div class="line"><h3 id="performance">历史表现</h3><small id="scope"></small></div>
+    <div class="stats" id="metrics"></div><p class="sub" id="samples"></p>
+    <details id="ledger" hidden>
+      <summary>模型版本与本股预测记录</summary>
+      <div id="versions"></div><div id="predictions"></div>
+    </details>
+  </section>
+  <section>
+    <div class="line"><h3>事件与新闻依据</h3><small id="events"></small></div>
+    <div id="news"></div>
+  </section>
+  <section id="later" hidden>
+    <h3>收盘后发布的资讯</h3><small>仅供跟踪，不计入上述情绪和方向判断。</small>
+    <div id="updates"></div>
+  </section>
+  <section><h3>复盘局限</h3><ul id="notes"></ul></section>
+  <footer id="disclaimer"></footer>
+</article>
+</main>
+<script src="/review/agent.js?v=4"></script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const set = (id, value) => { el(id).textContent = value; };
+const percent = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+const signed = v => (v > 0 ? "+" : "") + v.toFixed(2) + "%";
+function add(parent, tag, text, cls = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+function tone(value) {
+  return ["偏强","偏多","利好"].includes(value) ? "up" : ["偏弱","偏空","利空"].includes(value) ? "down" : "";
+}
+function render(data) {
+  const t = data.technical, s = data.sentiment, h = data.history;
+  set("title", data.name + " · " + data.symbol);
+  const live = mode === "latest";
+  const stamp = live ? " · 资讯截至 " + data.analysis_at.slice(0,16).replace("T"," ") : "";
+  set("source", data.as_of + " 收盘  /  " + data.source + stamp);
+  el("refresh-news").hidden = !live;
+  el("ledger").hidden = !live;
+  el("ledger").open = false;
+  set("versions", ""); set("predictions", "");
+  set("verdict", data.verdict);
+  el("verdict").className = data.verdict === "方向冲突" ? "warn" : "";
+  const market = data.market;
+  const quoteOnly = !t.available && market != null;
+  if (quoteOnly) {
+    set("verdict", "仅展示可核验数据");
+    const movement = market.return_5d == null ? "" :
+      "近 5 个交易日累计 " + signed(market.return_5d) + "，近 10 个交易日累计 " + signed(market.return_10d) + "。";
+    set("reason", "当日涨跌幅 " + signed(market.change_pct) + "。" + movement +
+      "缺少当时可核验的模型预测，无法判断技术预测与消息面是否一致。");
+  } else {
+    set("reason", data.explanation);
+  }
+  set("technical-title", quoteOnly ? "收盘行情与技术指标" : "技术趋势");
+  set("signal", quoteOnly ? signed(market.change_pct) : t.signal || "暂无预测");
+  el("signal").className = quoteOnly ? (market.change_pct > 0 ? "up" : market.change_pct < 0 ? "down" : "") : tone(t.signal);
+  set("prob", quoteOnly ? market.close.toFixed(2) : t.available ? t.up_probability.toFixed(1) + "%" : "—");
+  add(el("prob"), "small", quoteOnly ? "元 · 收盘价" : "次日偏强概率");
+  set("model", (t.model || t.message) + (t.model_version ? " · " + t.model_version.slice(0,10) + " · 生成于 " + t.generated_at : ""));
+  set("factors", "");
+  for (const f of t.factors || []) add(el("factors"), "span", f.label + " " + f.value, "tag " + f.stance);
+  set("mood", s.summary);
+  el("mood").className = tone(s.summary);
+  set("score", s.score == null ? "—" : s.score.toFixed(1));
+  add(el("score"), "small", "情绪指数 / 100");
+  el("score").hidden = !s.total;
+  el("counts").hidden = !s.total;
+  set("news-note", s.total ? "" : (live ? "近七天暂无可用缓存，可刷新最新资讯。" :
+    "当时没有符合时间要求的归档标题。") + "无法据此判断情绪。");
+  set("range", s.start.slice(0,16).replace("T"," ") + " 至 " + s.cutoff.slice(0,16).replace("T"," ") + " 前");
+  set("counts", "");
+  for (const [label,n] of Object.entries(s.counts)) add(el("counts"),"span",label + " " + n + " 条","tag " + tone(label));
+  set("performance", mode === "replay" ? "开发期滚动表现" : "线上预测表现");
+  set("scope", (data.model_version ? data.model_version.slice(0,10) + " · " : "") +
+    (h ? h.scope + " · 截至 " + h.through : "暂无已核验样本"));
+  set("metrics", "");
+  set("samples", "");
+  if (h) {
+    for (const [k,v] of [["全量准确率",h.accuracy],["多数类基线",h.baseline_accuracy],["明确信号胜率",h.signal_accuracy],["信号覆盖率",h.coverage]]) {
+      const cell = add(el("metrics"), "div", "");
+      add(cell, "small", k);
+      add(cell, "b", percent(v));
+    }
+    set("samples", "明确信号 " + h.signal_samples + " / " + h.samples + " 条 · 技术概率 ≥ 55% 或 ≤ 45% · 仅统计技术模型");
+  } else {
+    set("samples", mode !== "replay" ? "同版本预测需在取得下一交易日收盘行情并核验后才能统计。缺少记录时不引用选模成绩。" :
+      "截至该日尚无已兑现的历史滚动预测。可选择较晚的回放日期。");
+  }
+  set("events", s.total ? "识别到事件话题的标题 " + s.events + " / " + s.total + " 条" : "");
+  set("news", s.total ? "" : "本窗口没有可用标题。");
+  const later = data.after_close || [];
+  el("later").hidden = !later.length;
+  set("updates", "");
+  for (const [list, target] of [[s.items, "news"], [later, "updates"]]) {
+    for (const item of list) renderItem(item, target);
+  }
+  set("notes", "");
+  for (const note of data.uncertainties) add(el("notes"),"li",note);
+  set("disclaimer",data.disclaimer);
+  window.reviewChat?.open(data, mode);
+  el("report").hidden = false;
+}
+function renderItem(item, target) {
+    const row = add(el(target), "div", "", "item");
+    const link = add(row, item.url ? "a" : "span", item.title + (item.url ? " ↗" : ""));
+    if (item.url) { link.href = item.url; link.target = "_blank"; link.rel = "noopener noreferrer"; }
+    const tags = add(row, "div", "", "tags");
+    add(tags,"small",item.published_at.slice(0,19).replace("T"," "));
+    add(tags,"span",item.sentiment,"tag " + tone(item.sentiment));
+    for (const topic of item.topics) add(tags,"span",topic,"tag");
+    if (item.qualified && item.topics.length) add(tags,"small","需核实进展","warn");
+}
+let version = 0, stocks = [];
+async function get(path) {
+  const res = await fetch(path, {cache:"no-store"});
+  const body = await res.json();
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "请检查股票与交易日");
+  return body;
+}
+function showVersions(data, symbol) {
+  set("versions", data.versions.length ? "" : "尚未登记模型版本。");
+  for (const m of data.versions) {
+    const block = add(el("versions"), "div", "", "item");
+    add(block, "strong", m.model_name + " · " + m.version.slice(0,10) + (m.active ? " · 当前文件" : ""));
+    add(block, "p", "训练 " + m.date_range.train.join(" 至 ") + " · 选模 " + m.date_range.test.join(" 至 "), "sub");
+    add(block, "p", "首次登记 " + m.registered_at.slice(0,19).replace("T"," ") +
+      " · 最晚标签 " + (m.label_through || "旧模型未知，登记日之后才可使用"), "sub");
+    add(block, "p", "选模评估准确率 " + percent(m.accuracy) + "（" + m.test_samples + " 条，仅供开发比较）", "sub");
+    for (const [name, h] of [["股票池",m.overall],["本股",m.stock]]) {
+      add(block,"p",name + (h ? "已核验 " + h.samples + " 条 · 准确率 " + percent(h.accuracy) +
+        " · 明确信号胜率 " + percent(h.signal_accuracy) + " · 覆盖率 " + percent(h.coverage) : "暂无核验记录"));
+    }
+    if (m.stock) {
+      for (const [days,h] of Object.entries(m.periods)) {
+        add(block,"p","本股近 " + days + " 天 · " + (h ? h.samples + " 条 · 准确率 " + percent(h.accuracy) +
+          " · 明确信号胜率 " + percent(h.signal_accuracy) + " · 覆盖率 " + percent(h.coverage) : "暂无核验记录"),"sub");
+      }
+    }
+  }
+  set("predictions",data.records.length ? "本股最近 30 条预测" : "本股还没有收盘后生成的预测。历史日期不会倒填。");
+  for (const item of data.records) {
+    const row = add(el("predictions"),"div","","item");
+    const a = add(row,"a",item.trade_date + " · " + item.signal + " " + item.up_probability.toFixed(1) + "%  查看原始复盘 →");
+    a.href = "/review/?" + new URLSearchParams({mode:"history",symbol,as_of:item.trade_date});
+    add(row,"p",item.model_version.slice(0,10) + " · " + item.generated_at.replace("T"," ") +
+      (!item.verified_at ? " · 待核验" : " · " + item.target_date + " " + signed(item.actual_return) +
+       (item.is_correct ? " · 二分类命中" : " · 二分类未命中")),"sub");
+  }
+}
+el("ledger").ontoggle = async () => {
+  if (!el("ledger").open || mode !== "latest") return;
+  const request = version, symbol = el("stock").value;
+  set("versions","正在读取版本和预测记录…");
+  try {
+    const log = await get("/api/review/" + symbol + "/predictions");
+    if (request === version) showVersions(log, symbol);
+  } catch (error) {
+    if (request === version) set("versions",error.message);
+  }
+};
+const link = new URLSearchParams(location.search);
+let mode = link.get("mode") === "history" ? "history" :
+  (link.has("as_of") || link.get("mode") === "replay" ? "replay" : "latest");
+const selectedByMode = {};
+async function load(reset = false, changeStock = false, initial = null) {
+  window.reviewChat?.reset();
+  const request = ++version, past = mode !== "latest";
+  el("sourceLabel").hidden = el("dateLabel").hidden = !past;
+  el("latest").setAttribute("aria-pressed", String(!past));
+  el("past").setAttribute("aria-pressed", String(past));
+  if (past) el("mode").value = mode;
+  set("mode-note", !past ? "最近已收盘行情与近 7 天已采集资讯，包含盘后新闻。切换模式会重置对话。" :
+    mode === "history" ? "仅查看首次生成的预测及当时的证据，不显示事后核验结果。" :
+    "仅使用冻结的开发期滚动预测和当时发布的标题。与线上记录分开统计。");
+  set("reload", past ? "重新复盘" : "重新分析");
+  el("report").hidden = true;
+  set("status","正在读取本地证据…");
+  try {
+    if (reset || !stocks.length) {
+      stocks = [];
+      set("stock",""); set("day","");
+      const options = await get("/api/options?mode=" + mode);
+      if (request !== version) return;
+      if (!options.length) throw new Error(mode === "history" ?
+        "尚无线上预测。收盘后同步当日日线并成功预测后，这里将保留当时的快照。也可选择「开发期回放」。" : "当前来源暂无可用股票。");
+      const symbol = initial?.get("symbol") || selectedByMode[mode] || (past ? "688981" : "600036");
+      if (initial?.has("symbol") && !options.some(o => o.symbol === symbol)) throw new Error("所选股票不在该来源中。");
+      stocks = options;
+      for (const o of stocks) el("stock").add(new Option(o.symbol + " " + o.name, o.symbol));
+      if (stocks.some(o => o.symbol === symbol)) el("stock").value = symbol;
+      changeStock = true;
+    }
+    const selected = stocks[el("stock").selectedIndex];
+    selectedByMode[mode] = selected.symbol;
+    if (changeStock && past) {
+      const old = initial?.get("as_of") || el("day").value;
+      set("day","");
+      for (const d of selected.dates) el("day").add(new Option(d,d));
+      if (selected.dates.includes(old)) el("day").value = old;
+      else if (initial?.has("as_of")) throw new Error("该日期没有留档，未切换到其他日期。");
+    }
+    const query = new URLSearchParams({mode});
+    if (past) query.set("as_of",el("day").value);
+    const data = await get("/api/review/" + selected.symbol + "?" + query);
+    if (request !== version) return;
+    query.set("symbol",data.symbol);
+    history.replaceState(null, "", "?" + query);
+    set("status","");
+    render(data);
+  } catch (e) {
+    if (request === version) set("status",e.message);
+  }
+}
+function switchMode(next) {
+  if (next === mode) return;
+  mode = next;
+  history.replaceState(null,"","?mode=" + mode);
+  load(true);
+}
+el("latest").onclick = () => switchMode("latest");
+el("past").onclick = () => switchMode(el("mode").value);
+el("mode").onchange = () => switchMode(el("mode").value);
+el("stock").onchange = () => load(false,true);
+el("day").onchange = () => load();
+el("controls").onsubmit = e => { e.preventDefault(); load(); };
+el("refresh-news").onclick = async () => {
+  if (mode !== "latest") return;
+  const request = version;
+  el("refresh-news").disabled = true;
+  set("news-note","正在刷新新浪资讯…");
+  try {
+    const res = await get("/api/stocks/" + el("stock").value + "/sentiment?refresh=true");
+    if (request !== version) return;
+    if (res.data?.notice) set("news-note",res.data.notice);
+    else await load();
+  } catch (error) {
+    if (request === version) set("news-note",error.message);
+  } finally {
+    el("refresh-news").disabled = false;
+  }
+};
+load(true, true, link);
+</script>
+</body>
+</html>

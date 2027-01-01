@@ -134,6 +134,8 @@ def ensure_database_exists():
 
 def init_db():
     """自动确保数据库和表存在"""
+    from ml.live_archive import init_archive
+
     ensure_database_exists()
     with engine.begin() as conn:
         conn.execute(text(CREATE_STOCKS_SQL))
@@ -151,6 +153,7 @@ def init_db():
         conn.execute(text(CREATE_QUOTES_SQL))
         conn.execute(text(CREATE_REFRESH_LOG_SQL))
         conn.execute(text(CREATE_NEWS_SQL))
+        init_archive(conn)
 
 
 if __name__ == "__main__":

@@ -29,3 +29,8 @@ Thumbs.db
 
 # 由当前行情库训练，首次推理时自动生成
 /data/model/trend_model.joblib
+/data/model/archive/
+
+# 独立历史行情和实验产物，仅保留固定股票池
+/data/ml/*
+!/data/ml/stock_pool.csv

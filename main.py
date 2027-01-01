@@ -1,9 +1,10 @@
 import csv
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 import json
+import logging
 import os
 import threading
 import time
@@ -21,11 +22,46 @@ from import_quotes import (
     seed_from_local_csvs, sync_stock,
 )
 from ml.sentiment import get_stock_sentiment
-from ml.trend_model import predict_stock_trend
+from ml.model_versions import now_cn, register_existing
+from ml.trend_model import MODEL_PATH, predict_stock_trend
+from review_app import router as review_router
 
 REFRESH_SLEEP_SECONDS = 1          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
 _symbol_locks = {}
+
+
+def _daily_collection(stop):
+    """主站运行期间按北京时间采集。错过时点不追写，手动真实同步也会触发留档。"""
+    while not stop.is_set():
+        now = now_cn()
+        times = [now.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in ((14, 40), (15, 15))]
+        following = next((t for t in times if t > now), times[0] + timedelta(days=1))
+        if stop.wait((following - now).total_seconds()):
+            return
+        if following.weekday() >= 5 or now_cn().date() != following.date():
+            continue
+        try:
+            with engine.connect() as conn:
+                stocks = conn.execute(text("SELECT symbol, name, industry FROM stocks ORDER BY is_default DESC, symbol")).all()
+        except Exception:
+            logging.exception("未能读取每日复盘股票列表")
+            continue
+        for row in stocks:
+            if stop.wait(1):
+                return
+            if now_cn().date() != following.date() or (following.hour == 14 and now_cn().hour >= 15):
+                break
+            try:
+                if following.hour == 14:
+                    get_stock_sentiment(row.symbol, row.name, force_refresh=True)
+                else:
+                    with _symbol_locks.setdefault(row.symbol, threading.Lock()):
+                        sync_stock(row.symbol, market_symbol_for(row.symbol), row.name, row.industry,
+                                   allow_fallback=False, raise_errors=True, save_csv=False,
+                                   touch_viewed=False, require_today=True)
+            except Exception:
+                logging.exception("%s 每日复盘采集失败", row.symbol)
 
 
 @asynccontextmanager
@@ -36,7 +72,14 @@ async def lifespan(app):
         count = conn.execute(text("SELECT COUNT(*) FROM stocks")).scalar()
     if count == 0:
         seed_from_local_csvs()
-    yield
+    register_existing(MODEL_PATH)
+    stop = threading.Event()
+    if engine.dialect.name == "mysql" and os.getenv("REVIEW_AUTO_COLLECT", "1") == "1":
+        threading.Thread(target=_daily_collection, args=(stop,), daemon=True, name="review-daily").start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(title="股票分析系统接口", version="1.0.0", lifespan=lifespan)
@@ -577,6 +620,8 @@ def delete_stock(
 
     return ok(deleted, message="删除成功")
 
+
+app.include_router(review_router)
 
 # 前端静态页面（必须挂载在所有 /api 路由之后）
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")

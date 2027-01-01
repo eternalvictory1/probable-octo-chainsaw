@@ -1,0 +1,56 @@
+#agent { border-top:3px solid var(--accent) }
+#agent button { font-size:14px; padding:0 14px; height:38px }
+#agent button.ghost { background:var(--tint); color:var(--accent); border:0 }
+#agent button:disabled { opacity:.55; cursor:wait }
+#agent .tags { margin-top:12px }
+#conversation { max-height:min(62vh,640px); overflow:auto; scrollbar-gutter:stable; overflow-wrap:anywhere }
+#conversation .question { margin:16px 0 12px auto; width:fit-content; max-width:90%; background:var(--tint);
+  border-radius:12px 12px 2px 12px; padding:8px 14px; white-space:pre-wrap }
+#conversation .response { padding:0 2px 14px; border-bottom:1px solid var(--edge) }
+#conversation p { margin:8px 0 }
+#conversation a { color:var(--accent); font-size:14px }
+#conversation .tag { margin-right:6px; display:inline-block }
+#agent form { padding:12px 0 2px; flex-wrap:nowrap; align-items:center }
+#agent textarea { flex:1; font:inherit; min-width:0; resize:vertical; border:1px solid var(--edge);
+  color:var(--ink); background:var(--bg); padding:9px 12px; border-radius:10px }
+#chatStatus { display:block; margin-top:6px }
+#open-agent { background:var(--accent); color:white; font-weight:600 }
+#open-agent:hover { background:var(--accent-hover) }
+#agent-dialog {
+  --ink:var(--text); --muted:var(--text-muted); --edge:var(--border); --tint:var(--accent-soft);
+  width:min(720px,94vw); max-height:92dvh; margin:auto; padding:20px;
+  border:1px solid var(--edge); border-radius:var(--radius); box-shadow:var(--shadow-hover);
+  color:var(--ink); background:var(--surface); font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;
+}
+#agent-dialog::backdrop { background:rgba(8,16,32,.55) }
+[data-theme="dark"] #agent-dialog { color-scheme:dark }
+#agent-dialog[open] { display:flex; flex-direction:column }
+#agent-dialog [hidden] { display:none }
+#agent-dialog .line, #agent-dialog .tags, #agent-dialog form {
+  display:flex; align-items:center; gap:8px;
+}
+#agent-dialog .line, #agent-dialog .tags { flex-wrap:wrap }
+#agent-dialog .line { justify-content:space-between }
+#agent-dialog h2 { font-size:20px; margin:0 }
+#agent-dialog h3 { font-size:15px; margin:0 }
+#agent-dialog small { font-size:13px; color:var(--muted); font-weight:400 }
+#agent-dialog a { color:var(--accent); font-size:14px; text-decoration:none }
+#agent-dialog a:hover { text-decoration:underline }
+#agent-dialog #agent:not([hidden]) {
+  display:flex; flex-direction:column; min-height:0; margin:10px 0; padding:10px 0;
+  border:solid var(--edge); border-width:1px 0;
+}
+#agent-dialog #agent > :not(#conversation) { flex-shrink:0 }
+#agent-dialog #agent button { cursor:pointer; border:0; border-radius:8px; font-weight:500 }
+#agent-dialog #send { background:var(--accent); color:white }
+#agent-dialog #conversation { max-height:min(42dvh,440px); min-height:0; overscroll-behavior:contain }
+#agent-dialog #conversation:not(:empty) { min-height:120px }
+@media(max-width:550px) {
+  #agent-dialog { padding:14px; font-size:14px }
+  #agent-dialog #agent-suggestions button { flex:auto; font-size:13px; padding:0 8px }
+  #agent-dialog #conversation { max-height:32dvh }
+}
+@media (max-height:620px), (max-width:550px) {
+  #agent-dialog[open] { display:block }
+  #agent-dialog > .line:first-child { position:sticky; top:0; background:var(--surface); z-index:1 }
+}

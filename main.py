@@ -421,7 +421,7 @@ def update_watchlist(update: WatchlistUpdate, symbol: str = Path(..., min_length
 def stock_trend(symbol: str = Path(..., pattern=r"^[0-9]{6}$", description="6 位股票代码")):
     """按最近 30 条日线估算次日偏强概率，返回量价信号和历史回测指标。
 
-    股票未收录时返回 404，有效行情不足 11 日或模型不可用时返回 available=false。
+    股票未收录时返回 404，有效行情不足 21 日或模型不可用时返回 available=false。
     """
     with engine.connect() as conn:
         params = {"symbol": symbol}

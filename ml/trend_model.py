@@ -20,12 +20,13 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 import database
-from ml.features import FEATURES, add_features, compute_latest_features
+from ml.features import FEATURES, MIN_HISTORY, add_features, compute_latest_features
 
 MODEL_PATH = ROOT / "data" / "model" / "trend_model.joblib"
 DISCLAIMER = "基于历史量价特征的统计参考，不构成任何投资建议"
 _lock = threading.Lock()
 _cache = {}
+WEAK, STRONG = 0.45, 0.55
 
 
 def split_by_date(data):
@@ -39,6 +40,27 @@ def split_by_date(data):
     if min(train.target.nunique(), test.target.nunique()) < 2:
         raise ValueError("历史样本不足或涨跌类别单一，暂无法评估 AUC")
     return train, test
+
+
+def _evaluate(target, pred, probabilities):
+    """使用原始概率判断明确信号，中性样本仅参与全量指标。"""
+    mask = (probabilities >= STRONG) | (probabilities <= WEAK)
+    count = int(mask.sum())
+    return {
+        "accuracy": float(accuracy_score(target, pred)),
+        "roc_auc": float(roc_auc_score(target, probabilities)),
+        "f1": float(f1_score(target, pred, zero_division=0)),
+        "signal_samples": count,
+        "signal_accuracy": float(accuracy_score(target[mask], probabilities[mask] >= STRONG)) if count else None,
+    }
+
+
+def _select_model(scores):
+    baseline = scores["多数类基线"]["accuracy"]
+    candidates = [name for name in scores if name != "多数类基线"]
+    eligible = [name for name in candidates
+                if scores[name]["accuracy"] >= baseline and scores[name]["signal_samples"] > 0]
+    return max(eligible or candidates, key=lambda name: scores[name]["roc_auc"])
 
 
 def train_model(model_path=MODEL_PATH):
@@ -55,12 +77,8 @@ def train_model(model_path=MODEL_PATH):
     for name, model in models.items():
         model.fit(train[FEATURES], train.target)
         pred = model.predict(test[FEATURES])
-        scores[name] = {
-            "accuracy": float(accuracy_score(test.target, pred)),
-            "roc_auc": float(roc_auc_score(test.target, model.predict_proba(test[FEATURES])[:, 1])),
-            "f1": float(f1_score(test.target, pred, zero_division=0)),
-        }
-    best = max((n for n in models if n != "多数类基线"), key=lambda n: scores[n]["roc_auc"])
+        scores[name] = _evaluate(test.target.to_numpy(), pred, model.predict_proba(test[FEATURES])[:, 1])
+    best = _select_model(scores)
     winner = models[best]
     estimator = winner.steps[-1][1] if hasattr(winner, "steps") else winner
     bundle = {
@@ -93,8 +111,9 @@ def _load(path):
         if path not in _cache or _cache[path][0] != stamp:
             with path.open("rb") as src:
                 bundle = joblib.load(src)
-            if bundle["features"] != FEATURES:
-                raise ValueError("模型特征版本已变更，请重新训练")
+            if bundle.get("features") != FEATURES or not {"signal_accuracy", "signal_samples"} <= bundle.keys():
+                bundle = train_model(path)
+                stamp = path.stat().st_mtime_ns
             _cache[path] = stamp, bundle
         return _cache[path][1]
 
@@ -106,29 +125,33 @@ def _factors(x):
 
     bias, trend, ratio = x["ma5_bias"], x["ma_trend"], x["volume_ratio"]
     volume = "放量" if ratio >= 1.2 else "缩量" if ratio <= 0.8 else "量能平稳"
+    rsi = x["rsi_6"]
+    label = "RSI 超买" if rsi >= 70 else "RSI 超卖" if rsi <= 30 else "RSI 中性"
     return [
         percent("站上 MA5" if bias > 0 else "低于 MA5" if bias < 0 else "持平 MA5", bias),
         percent("MA5 > MA10" if trend > 0 else "MA5 < MA10" if trend < 0 else "均线持平", trend),
         {"label": volume, "value": f"{ratio:.2f}x", "stance": "flat"},
         percent("近 5 日", x["return_5d"]),
+        {"label": label, "value": f"{rsi:.1f}", "stance": "up" if rsi >= 70 else "down" if rsi <= 30 else "flat"},
     ]
 
 
 def predict_stock_trend(quotes, model_path=MODEL_PATH):
     x = compute_latest_features(pd.DataFrame(quotes))
     if x is None:
-        return {"available": False, "message": "有效行情不足 11 个交易日，暂无法计算趋势"}
+        return {"available": False, "message": f"有效行情不足 {MIN_HISTORY} 个交易日，暂无法计算趋势"}
     try:
         bundle = _load(Path(model_path))
         sample = pd.DataFrame([x], columns=bundle["features"])
-        probability = round(float(bundle["model"].predict_proba(sample)[0, 1]) * 100, 1)
+        probability = float(bundle["model"].predict_proba(sample)[0, 1])
     except Exception:
         logging.exception("趋势模型加载或推理失败")
         return {"available": False, "message": "趋势模型暂不可用，请检查历史样本或重新训练后重试"}
-    keys = ("model_name", "accuracy", "roc_auc", "train_samples", "test_samples", "date_range")
+    keys = ("model_name", "accuracy", "roc_auc", "signal_accuracy", "signal_samples",
+            "train_samples", "test_samples", "date_range")
     return {
-        "available": True, "as_of_date": x["as_of_date"], "up_probability": probability,
-        "signal": "偏强" if probability >= 55 else "偏弱" if probability <= 45 else "震荡中性",
+        "available": True, "as_of_date": x["as_of_date"], "up_probability": round(probability * 100, 1),
+        "signal": "偏强" if probability >= STRONG else "偏弱" if probability <= WEAK else "震荡中性",
         "factors": _factors(x), "model_meta": {k: bundle[k] for k in keys}, "disclaimer": DISCLAIMER,
     }
 
@@ -138,4 +161,4 @@ if __name__ == "__main__":
     print(result["date_range"], "训练", result["train_samples"], "测试", result["test_samples"])
     for name, metrics in result["comparison"].items():
         print(name, metrics)
-    print("按测试集 AUC 选中", result["model_name"], "已保存至 data/model/trend_model.joblib")
+    print("选中", result["model_name"], "已保存至 data/model/trend_model.joblib")

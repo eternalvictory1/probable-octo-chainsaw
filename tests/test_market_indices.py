@@ -1,4 +1,4 @@
-"""大盘指数实时行情回归测试（模拟新浪指数响应，不联网、不写数据库）。"""
+"""大盘指数实时行情回归测试（模拟腾讯/新浪双源响应，不联网、不写数据库）。"""
 import os
 import unittest
 from unittest.mock import MagicMock, patch
@@ -9,6 +9,12 @@ with patch.dict(os.environ, DB_URL="sqlite://"):
     import import_quotes as quotes
     import main
 
+SAMPLE_TENCENT = """v_s_sh000001="1~上证指数~000001~3580.1198~-3.4487~-0.10~1523773~18198878~~635042.50~ZS~";
+v_s_sz399001="51~深证成指~399001~10385.04~60.859~0.59~188158900~24124937~~352114.31~ZS~";
+v_s_sz399006="51~创业板指~399006~2199.76~4.426~0.20~7420614~3559688~~136492.65~ZS~";
+v_s_sh000300="1~沪深300~000300~3947.6026~-2.9175~-0.07~512981~10213523~~527109.75~ZS~";
+"""
+
 SAMPLE = """var hq_str_s_sh000001="上证指数,3580.1198,-3.4487,-0.10,1523773,18198878";
 var hq_str_s_sz399001="深证成指,10385.04,60.859,0.59,188158900,24124937";
 var hq_str_s_sz399006="创业板指,2199.76,4.426,0.20,7420614,3559688";
@@ -16,7 +22,7 @@ var hq_str_s_sh000300="沪深300,3947.6026,-2.9175,-0.07,512981,10213523";
 """
 
 
-def mock_response(text=SAMPLE):
+def mock_response(text=SAMPLE_TENCENT):
     resp = MagicMock()
     resp.text = text
     resp.raise_for_status.return_value = None
@@ -72,6 +78,19 @@ class MarketIndexTests(unittest.TestCase):
         self.assertIsNone(data["fetched_at"])
         self.assertFalse(data["cached"])
         self.assertIn("暂不可用", data["notice"])
+
+    def test_primary_failure_falls_back_to_sina_source(self):
+        with patch.object(
+            quotes.requests,
+            "get",
+            side_effect=[quotes.requests.HTTPError("403"), mock_response(SAMPLE)],
+        ) as mocked:
+            data = quotes.fetch_market_indices(force=True)
+        self.assertEqual(mocked.call_count, 2)
+        self.assertEqual(len(data["indices"]), 4)
+        self.assertEqual(data["indices"][0]["price"], 3580.12)
+        self.assertFalse(data["cached"])
+        self.assertEqual(data["notice"], "")
 
     def test_invalid_rows_are_filtered(self):
         bad = (

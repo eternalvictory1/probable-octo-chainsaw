@@ -31,6 +31,11 @@ MARKET_INDEX_CODES = (
     ("sh000300", "沪深300"),
 )
 MARKET_INDEX_URL = "https://hq.sinajs.cn/list=" + ",".join(f"s_{code}" for code, _ in MARKET_INDEX_CODES)
+TENCENT_INDEX_URL = "https://qt.gtimg.cn/q=" + ",".join(f"s_{code}" for code, _ in MARKET_INDEX_CODES)
+INDEX_SOURCES = (
+    (TENCENT_INDEX_URL, "https://gu.qq.com"),
+    (MARKET_INDEX_URL, "https://finance.sina.com.cn"),
+)
 INDEX_CACHE_SECONDS = 60
 _index_cache = {"indices": None, "fetched_at": None, "monotonic": 0.0}
 _index_lock = threading.Lock()
@@ -248,26 +253,33 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
 
 
 def _parse_market_indices(text):
-    """解析新浪指数实时行情（s_ 简版）响应文本，按配置顺序返回有效指数。"""
+    """解析腾讯/新浪指数实时行情（s_ 简版）响应文本，按配置顺序返回有效指数。"""
     labels = dict(MARKET_INDEX_CODES)
     found = {}
     for line in text.splitlines():
-        match = re.search(r'hq_str_s_((?:sh|sz)\d{6})="([^"]*)"', line)
-        if not match:
-            continue
-        code, payload = match.group(1), match.group(2)
-        parts = payload.split(",")
-        if len(parts) < 4:
-            continue
+        tx_match = re.search(r'v_s_((?:sh|sz)\d{6})="([^"]*)"', line)
+        if tx_match:
+            code, parts = tx_match.group(1), tx_match.group(2).split("~")
+            if len(parts) < 6:
+                continue
+            raw_name, raw_price, raw_change, raw_pct = parts[1], parts[3], parts[4], parts[5]
+        else:
+            sina_match = re.search(r'hq_str_s_((?:sh|sz)\d{6})="([^"]*)"', line)
+            if not sina_match:
+                continue
+            code, parts = sina_match.group(1), sina_match.group(2).split(",")
+            if len(parts) < 4:
+                continue
+            raw_name, raw_price, raw_change, raw_pct = parts[0], parts[1], parts[2], parts[3]
         try:
-            price, change, change_pct = float(parts[1]), float(parts[2]), float(parts[3])
+            price, change, change_pct = float(raw_price), float(raw_change), float(raw_pct)
         except ValueError:
             continue
         if not all(math.isfinite(v) for v in (price, change, change_pct)) or price <= 0:
             continue
         found[code] = {
             "code": code,
-            "name": labels.get(code, parts[0].strip() or code),
+            "name": labels.get(code, raw_name.strip() or code),
             "price": round(price, 2),
             "change": round(change, 2),
             "change_pct": round(change_pct, 2),
@@ -276,7 +288,7 @@ def _parse_market_indices(text):
 
 
 def fetch_market_indices(force=False):
-    """获取大盘指数实时行情（60 秒内存缓存；异常时回退上次成功数据，不写数据库）。
+    """获取大盘指数实时行情（腾讯/新浪双源自动容灾，60 秒内存缓存；异常回退上次数据，不写库）。
 
     返回 {"indices": [...], "fetched_at": "...", "cached": bool, "notice": str}
     """
@@ -290,41 +302,42 @@ def fetch_market_indices(force=False):
                 "cached": True,
                 "notice": "",
             }
-    try:
-        resp = requests.get(
-            MARKET_INDEX_URL,
-            headers={
-                "Referer": "https://finance.sina.com.cn",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-            },
-            timeout=6,
-        )
-        resp.raise_for_status()
-        resp.encoding = "gbk"
-        indices = _parse_market_indices(resp.text)
-        if not indices:
-            raise ValueError("指数行情返回为空")
-        fetched_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with _index_lock:
-            _index_cache.update({"indices": indices, "fetched_at": fetched_at, "monotonic": time.monotonic()})
-        return {"indices": indices, "fetched_at": fetched_at, "cached": False, "notice": ""}
-    except Exception:
-        with _index_lock:
-            cached = _index_cache["indices"]
-            fetched_at = _index_cache["fetched_at"]
-        if cached:
-            return {
-                "indices": [dict(item) for item in cached],
-                "fetched_at": fetched_at,
-                "cached": True,
-                "notice": "实时指数源暂不可用，已展示上次获取的数据",
-            }
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    for url, referer in INDEX_SOURCES:
+        try:
+            resp = requests.get(
+                url,
+                headers={"Referer": referer, "User-Agent": ua},
+                timeout=4,
+            )
+            resp.raise_for_status()
+            resp.encoding = "gbk"
+            indices = _parse_market_indices(resp.text)
+            if not indices:
+                continue
+            fetched_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with _index_lock:
+                _index_cache.update({"indices": indices, "fetched_at": fetched_at, "monotonic": time.monotonic()})
+            return {"indices": indices, "fetched_at": fetched_at, "cached": False, "notice": ""}
+        except requests.RequestException:
+            continue
+
+    with _index_lock:
+        cached = _index_cache["indices"]
+        fetched_at = _index_cache["fetched_at"]
+    if cached:
         return {
-            "indices": [],
-            "fetched_at": None,
-            "cached": False,
-            "notice": "实时指数源暂不可用，请稍后重试",
+            "indices": [dict(item) for item in cached],
+            "fetched_at": fetched_at,
+            "cached": True,
+            "notice": "实时指数源暂不可用，已展示上次获取的数据",
         }
+    return {
+        "indices": [],
+        "fetched_at": None,
+        "cached": False,
+        "notice": "实时指数源暂不可用，请稍后重试",
+    }
 
 
 def main():

@@ -13,7 +13,6 @@
     })();
   </script>
   <link rel="stylesheet" href="/css/style.css">
-  <link rel="stylesheet" href="/review/agent.css?v=2">
 </head>
 <body>
   <header>
@@ -41,19 +40,6 @@
     </div>
   </main>
 
-  <dialog id="agent-dialog" aria-labelledby="agent-title">
-    <div class="line">
-      <h2 id="agent-title">个股 AI 复盘</h2>
-      <button type="button" class="action-link" id="close-agent">关闭</button>
-    </div>
-    <p id="agent-loading" role="status"></p>
-    <section id="agent" hidden></section>
-    <div class="line">
-      <a id="full-review" href="/review/">打开完整复盘工作台 →</a>
-      <button type="button" class="action-link" id="retry-agent" hidden>重新读取行情</button>
-    </div>
-  </dialog>
-
   <footer class="site-footer">
     <div class="footer-inner">
       <span>股票分析系统 · 集美大学诚毅学院数据科学与应用综合实训</span>
@@ -62,8 +48,8 @@
   </footer>
 
   <script src="/js/api.js"></script>
+  <script src="/js/agent.js"></script>
   <script src="/js/kline.js"></script>
-  <script src="/review/agent.js?v=4"></script>
-  <script src="/js/detail.js?v=4"></script>
+  <script src="/js/detail.js"></script>
 </body>
 </html>

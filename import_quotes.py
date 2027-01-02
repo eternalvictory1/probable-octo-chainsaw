@@ -9,7 +9,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -19,7 +19,6 @@ from sqlalchemy import bindparam, text
 
 from database import INSERT_QUOTE_SQL, STOCK_POOL, engine, init_db
 from etl.quote_cleaner import clean_daily
-from ml.model_versions import now_cn
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CATALOG_PATH = DATA_DIR / "stock_catalog.csv"
@@ -154,7 +153,7 @@ def import_local_csv(symbol, market_symbol, name, industry, is_default=None):
     try:
         raw = pd.read_csv(path, dtype={"volume": str})
         quotes = clean_quotes(raw, symbol)
-        save_quotes(symbol, name, industry, quotes, is_default=is_default, touch_viewed=False)
+        save_quotes(symbol, name, industry, quotes, is_default=is_default, touch_viewed=touch_viewed)
     except Exception as exc:
         print(f"{market_symbol} 本地 CSV 导入失败：{type(exc).__name__} {str(exc)[:200]}", flush=True)
         return 0
@@ -176,7 +175,7 @@ def seed_from_local_csvs():
 
 
 def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise_errors=False,
-               save_csv=True, is_default=None, touch_viewed=True, require_today=False):
+               save_csv=True, is_default=None, touch_viewed=True):
     """同步单只股票，按需保存 CSV。成功返回交易日数，失败返回 0。
 
     默认行为（命令行导入）：联网失败时自动回退本地 CSV，保证离线也能用。
@@ -191,8 +190,7 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
             raise ValueError("名称、行业须为 1 至 20 个字符")
         import akshare as ak  # 仅在线拉取时延迟加载，离线运行更快
 
-        requested_at = now_cn()
-        end = requested_at.date()
+        end = date.today()
         start = end - timedelta(days=180)
         raw = ak.stock_zh_a_hist_sina(
             symbol=market_symbol,
@@ -212,8 +210,6 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
         else:
             raw = raw.astype({"volume": str})
         quotes = clean_quotes(raw, symbol)
-        if require_today and quotes[-1]["trade_date"] != end.isoformat():
-            return 0
         if save_csv:
             temp_path.replace(DATA_DIR / f"{market_symbol}_daily.csv")
         if industry == "其他":
@@ -230,8 +226,6 @@ def sync_stock(symbol, market_symbol, name, industry, allow_fallback=True, raise
             except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
                 pass
         save_quotes(symbol, name, industry, quotes, is_default=is_default, touch_viewed=touch_viewed)
-        from ml.live_review import on_sync
-        on_sync(engine, symbol, name, raw, quotes, requested_at)
     except Exception as exc:
         if raise_errors:
             raise

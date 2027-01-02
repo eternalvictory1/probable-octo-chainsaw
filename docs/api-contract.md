@@ -247,7 +247,6 @@
 至少需要 21 条有效日线。`model_meta` 为整个模型的时间回测指标，适用于所有查询股票。
 
 - `signal_samples` 为偏强或偏弱的测试样本数。除以 `test_samples` 可得信号覆盖率。
-- `reference_only=true` 表示行情较旧、尚未收盘或无法证明模型标签时点，只能解读为现在计算的模型评分，不得视为历史预测。
 - `signal_accuracy` 为上述样本中方向判断正确的比例，范围为 0 到 1。偏强对应次日上涨，偏弱对应持平或下跌。没有明确信号时返回 `null`。
 - `accuracy` 和 `roc_auc` 使用全部测试样本，包括震荡中性。测试集参与选模。
 
@@ -312,29 +311,37 @@
   - `cached`：布尔，本次是否命中 60 秒缓存或回退缓存
   - `notice`：字符串，正常为空，降级时返回提示语
 
-## 15. AI 复盘与多轮问答
+---
 
-主站 `/review/` 与个股详情页共用以下本机接口。为兼容原复盘客户端，成功响应直接返回 JSON 数组或对象，无 `code` 和 `data` 外层。行情接口保持原有格式。
+## 15. AI 智能诊股与侧边助手（智谱 AI / Google Gemini / 自定义）
 
-| 方法与路径 | 用途 |
-| --- | --- |
-| `GET /api/options?mode=latest` | 最新可分析股票。使用 `mode=history` 只列出有真实线上快照的股票和日期，空列表表示暂无预测。 |
-| `GET /api/review/{symbol}?mode=latest` | 最近收盘日 `as_of` 和资讯截止时间 `analysis_at` 分开。近七天按真实采集、发布时间过滤，可含盘后资讯。 |
-| `GET /api/review/{symbol}?mode=history&as_of=YYYY-MM-DD` | 返回该股当日首次生成的快照。含 `technical.generated_at`、`model_version`、同版本股票池 `history` 与本股 `stock_history`。无留档返回 404。 |
-| `GET /api/review/{symbol}?mode=replay&as_of=YYYY-MM-DD` | 仅允许已有开发期滚动预测的日期，不加载线上核验结果。 |
-| `GET /api/review/{symbol}/predictions` | 仅用于最新分析。返回最近 30 条 `records` 与 `versions`。每版本含登记、训练、选模信息及已核验的 `overall`、`stock`、`periods`（按预测日期滚动 30/60/90 个自然日）。待核验记录的目标日、实际涨跌幅、命中标志和验证时间均为空。 |
-| `GET /api/options?mode=current` | 返回 `symbol`、`name` 和 `dates`。本地模式的日期列表为空，`mode=replay`（接口默认值）仅列出可回放的开发期交易日。 |
-| `GET /api/review/{symbol}` | 只读最近已收盘日的本地快照。带 `?as_of=YYYY-MM-DD` 时仅查开发期历史。返回股票、基准日、行情、技术面、新闻、事件、历史表现和可用性说明。 |
-| `POST /api/review/{symbol}/chat` | 基于同一股票、来源与快照问答。严格使用所属模式的证据。历史复盘不读盘后信息，最新分析不回填旧快照。 |
+### 15.1 获取服务商配置与默认状态
+- **请求方法**：`GET`
+- **请求路径**：`/api/agent/config`
+- **响应（`200 OK`，位于 `data` 内）**：返回 `default_provider`、`default_configured` 及支持的服务商列表（`zhipu` 智谱 AI、`gemini` Google Gemini、`custom` 自定义 OpenAI 兼容），**绝不返回真实 API Key**。
 
-本地收盘行情足够计算指标时，即使 `technical.available=false`，也可读取 `market` 和 `technical.factors` 展示量价事实。此时不提供次日概率，`technical.message` 说明原因。`history=null` 表示没有可核验的模型表现，`sentiment.score=null` 表示没有符合时间条件的新闻。两者均不得按零值显示。
+### 15.2 测试大模型连通性
+- **请求方法**：`POST`
+- **请求路径**：`/api/agent/test`
+- **请求体（可选 JSON）**：`{"provider": "zhipu|gemini|custom", "api_key": "...", "base_url": "...", "model": "..."}`；省略时测试服务端 `.env` 默认配置。
+- **安全校验**：自定义 `base_url` 仅允许公网 `https://` 域名，拦截内网/环回地址防 SSRF；用户传入密钥仅用于本次内存请求，不写库、不打日志。
 
-股票代码必须是 6 位数字。先读取快照，再将返回的 `as_of` 原样传入首轮问题。例如历史回放请求 `POST /api/review/300308/chat` 的正文为
+### 15.3 个股 AI 智能诊股摘要
+- **请求方法**：`POST`
+- **请求路径**：`/api/stocks/{symbol}/agent/diagnosis`
+- **请求体（可选 JSON）**：`{"llm": {provider?, api_key?, base_url?, model?}}`
+- **响应字段（`200 OK`，位于 `data` 内）**：
+  - `stance`：`偏多` / `中性` / `偏空`
+  - `headline`：一句话核心定性
+  - `technical` / `sentiment` / `risk`：技术面、消息面与风险提示分栏摘要
+  - `used_tools`：已调取的 4 维真实数据工具标签（日线行情、趋势模型、实时新闻、大盘指数）
+  - `provider` / `provider_name` / `model` / `using_custom_key` / `disclaimer` / `generated_at`
+- **错误响应**：`400` 缺少密钥或配置非法、`404` `{"detail": "股票不存在"}`、`502` 上游模型异常（脱敏中文提示）。
 
-```json
-{"mode":"replay","as_of":"2026-04-17","question":"生成完整复盘报告"}
-```
-
-最新分析用 `mode=latest`，线上留档用 `mode=history`，开发期用 `mode=replay`。兼容旧接口 `mode=current`。所有问答都必须传入快照日期，切换模式须重开会话。问题长度为 1 至 400 字符。响应包含 `answer`、`tools`、`evidence`、`symbol`、`as_of`、`session_id` 和 `turn` 等字段。追问时保留股票、来源和日期，替换问题并附上上一轮返回的 `session_id` 与 `turn`。会话保存在当前进程内，保留最近 4 轮上下文，闲置 30 分钟后过期。
-
-非本机主机名返回 400，找不到股票或快照返回 404，参数不合法返回 422。会话过期、快照或轮次不匹配返回 409，需重读快照并开始新会话。数据源或本地推理服务不可用时相应请求返回 503，错误说明位于 `detail`。
+### 15.4 全站侧边抽屉多轮问答
+- **请求方法**：`POST`
+- **请求路径**：`/api/agent/chat`
+- **请求体（JSON）**：`{"message": "1–500 字提问", "symbol": "可选 6 位代码", "history": [...], "llm": {...}}`
+  - 不传 `symbol`（首页看板模式）：自动启用大盘指数、自选与看板概览、个股全维简报 3 大工具；
+  - 传入 `symbol`（详情页聚焦模式）：自动启用日线行情、趋势模型、实时新闻、大盘指数、同行对比 5 大工具；工具调用不兼容时自动降级为全量快照上下文单轮回复。
+- **响应字段（`200 OK`，位于 `data` 内）**：`reply`、`used_tools`、`provider`、`provider_name`、`model`、`using_custom_key`、`fallback_used`、`disclaimer`、`generated_at`。

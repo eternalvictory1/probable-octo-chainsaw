@@ -24,52 +24,7 @@ const state = {
   detailVersion: 0,
   sentimentVersion: 0,
   trendVersion: 0,
-  agentVersion: 0,
 };
-
-// 点击后才读取收盘快照。收起弹窗和切换 K 线周期都保留当前会话。
-const agentDialog = document.getElementById("agent-dialog");
-const agentPanel = document.getElementById("agent");
-const agentLoading = document.getElementById("agent-loading");
-const agentRetry = document.getElementById("retry-agent");
-
-function resetAgent() {
-  state.agentVersion++;
-  window.reviewChat?.reset();
-  agentPanel.hidden = true;
-  if (agentDialog.open) openAgent();
-}
-
-async function openAgent() {
-  if (!agentDialog.open) agentDialog.showModal();
-  if (!agentPanel.hidden) {
-    document.getElementById("question").focus();
-    return;
-  }
-  const version = ++state.agentVersion;
-  agentRetry.hidden = true;
-  agentLoading.hidden = false;
-  agentLoading.textContent = "正在核对最近收盘日和可用证据…";
-  try {
-    if (!window.reviewChat) throw new Error("问答组件未加载，请刷新页面。");
-    const response = await fetch("/api/review/" + encodeURIComponent(symbol) + "?mode=latest", { cache: "no-store" });
-    const data = await response.json();
-    if (version !== state.agentVersion) return;
-    if (!response.ok || data.symbol !== symbol) throw new Error(data.detail || "未取得这只股票的复盘数据。");
-    window.reviewChat.open(data, "latest");
-    agentPanel.hidden = false;
-    agentLoading.hidden = true;
-    if (agentDialog.open) document.getElementById("question").focus();
-  } catch (err) {
-    if (version !== state.agentVersion) return;
-    agentLoading.textContent = err.message;
-    agentRetry.hidden = false;
-  }
-}
-
-document.getElementById("close-agent").onclick = () => agentDialog.close();
-agentRetry.onclick = resetAgent;
-document.getElementById("full-review").href = "/review/?symbol=" + encodeURIComponent(symbol);
 
 function formatVolume(value) {
   return (value / 1000000).toFixed(2) + " 万手";
@@ -265,7 +220,6 @@ async function loadSentiment(stockCode, refresh = false) {
     const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}/sentiment`, { refresh });
     if (version !== state.sentimentVersion) return;
     state.sentiment = data;
-    if (refresh) resetAgent();
     renderSentimentKpis(data);
     renderNewsPanel(stockCode);
   } catch (err) {
@@ -386,7 +340,9 @@ function renderMarketPanel(stockCode) {
       const nextView = btn.dataset.view;
       if (nextView === state.view) return;
       state.view = nextView;
-      renderMarketPanel(stockCode);
+      if (window.initStockDiagnosis) window.initStockDiagnosis(s);
+  if (window.setAiDrawerStock) window.setAiDrawerStock(s);
+  renderMarketPanel(stockCode);
     };
   });
 
@@ -397,7 +353,9 @@ function renderMarketPanel(stockCode) {
       onSelectDate(tradeDate) {
         state.selectedDate = tradeDate;
         state.view = "table";
-        renderMarketPanel(stockCode);
+        if (window.initStockDiagnosis) window.initStockDiagnosis(s);
+  if (window.setAiDrawerStock) window.setAiDrawerStock(s);
+  renderMarketPanel(stockCode);
         const targetRow = panel.querySelector(`tr[data-date="${CSS.escape(tradeDate)}"]`);
         if (targetRow) targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
       },
@@ -410,7 +368,9 @@ function renderMarketPanel(stockCode) {
         if (!row) return;
         state.selectedDate = row.dataset.date;
         state.view = "kline";
-        renderMarketPanel(stockCode);
+        if (window.initStockDiagnosis) window.initStockDiagnosis(s);
+  if (window.setAiDrawerStock) window.setAiDrawerStock(s);
+  renderMarketPanel(stockCode);
       };
     }
   }
@@ -442,11 +402,11 @@ async function loadTrend(stockCode) {
     panel.innerHTML = `
       <div class="trend-summary">
         <h3>技术趋势参考 <span class="badge ${tone}">${escapeHtml(data.signal)}</span></h3>
-        <div class="trend-chance">${data.reference_only ? "当前模型评分" : "次日偏强概率"} <strong>${probability}%</strong></div>
-        <progress class="${tone}" max="100" value="${probability}" aria-label="${data.reference_only ? "当前模型评分" : "次日偏强概率"}"></progress>
+        <div class="trend-chance">次日偏强概率 <strong>${probability}%</strong></div>
+        <progress class="${tone}" max="100" value="${probability}" aria-label="次日偏强概率"></progress>
       </div>
       <div class="trend-factors">${factors}</div>
-        <p>${data.reference_only ? "行情较旧或模型时点不符，评分不能用作当日预测。 " : ""}${escapeHtml(meta.model_name)}　选模评估　${signalStats}全量准确率 ${escapeHtml((meta.accuracy * 100).toFixed(1))}%
+        <p>${escapeHtml(meta.model_name)}　历史回测　${signalStats}全量准确率 ${escapeHtml((meta.accuracy * 100).toFixed(1))}%
           · AUC ${escapeHtml(Number(meta.roc_auc).toFixed(3))}
        　数据截至 ${escapeHtml(data.as_of_date)}　${escapeHtml(data.disclaimer)}</p>`;
   } catch (err) {
@@ -483,7 +443,9 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
       pctEl.className = `badge ${pctClass(s.change_pct)}`;
       pctEl.textContent = formatPct(s.change_pct);
     }
-    renderMarketPanel(stockCode);
+    if (window.initStockDiagnosis) window.initStockDiagnosis(s);
+  if (window.setAiDrawerStock) window.setAiDrawerStock(s);
+  renderMarketPanel(stockCode);
     return;
   }
 
@@ -498,8 +460,6 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
           <button type="button" id="toggle-watchlist" class="action-link detail-watch-btn"
             aria-pressed="${Boolean(s.is_default)}">${s.is_default ? "★ 已在自选" : "☆ 加入自选"}</button>
           <button type="button" id="sync-daily" class="action-link">刷新最新日线</button>
-          <button type="button" id="open-agent" class="action-link" aria-haspopup="dialog"
-            aria-controls="agent-dialog">AI 复盘</button>
         </div>
         <div id="sync-notice" role="status"></div>
       </div>
@@ -519,6 +479,9 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
     <section class="panel trend-panel" id="trend-panel" aria-live="polite">
       <h3>技术趋势参考</h3><div class="trend-factors">正在计算量价信号…</div>
     </section>
+
+    <section class="panel diagnosis-panel" id="diagnosis-panel" aria-label="AI 智能诊股摘要"></section>
+
     <section class="panel market-panel" id="market-panel"></section>
 
     <section class="panel news-panel" id="news-panel">
@@ -531,7 +494,6 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
   `;
 
   const notice = document.getElementById("sync-notice");
-  document.getElementById("open-agent").onclick = openAgent;
   const watchBtn = document.getElementById("toggle-watchlist");
   watchBtn.onclick = async () => {
     const next = watchBtn.getAttribute("aria-pressed") !== "true";
@@ -557,7 +519,6 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
     refresh.textContent = "刷新中…";
     try {
       await request(`/api/stocks/${encodeURIComponent(stockCode)}/sync`, { force: true }, { method: "POST" });
-      resetAgent();
       loadTrend(stockCode);
       await loadDetail(stockCode, { reloadSentiment: false });
       notice.textContent = "已刷新至最新交易日行情";
@@ -570,6 +531,8 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
     }
   };
 
+  if (window.initStockDiagnosis) window.initStockDiagnosis(s);
+  if (window.setAiDrawerStock) window.setAiDrawerStock(s);
   renderMarketPanel(stockCode);
   loadTrend(stockCode);
   if (reloadSentiment) {

@@ -1,10 +1,9 @@
 import csv
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from functools import lru_cache
 import json
-import logging
 import os
 import threading
 import time
@@ -16,52 +15,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import bindparam, text
 
+from agent import (
+    AgentConfigError, AgentUpstreamError, chat_with_agent,
+    diagnose_stock, get_public_config, test_llm_connection,
+)
 from database import INSERT_STOCK_SQL, engine, init_db
 from import_quotes import (
     CATALOG_PATH, SEED_SYMBOLS, evict_temp_stocks, fetch_market_indices, market_symbol_for,
     seed_from_local_csvs, sync_stock,
 )
 from ml.sentiment import get_stock_sentiment
-from ml.model_versions import now_cn, register_existing
-from ml.trend_model import MODEL_PATH, predict_stock_trend
-from review_app import router as review_router
+from ml.trend_model import predict_stock_trend
 
 REFRESH_SLEEP_SECONDS = 1          # 两次新浪请求之间的间隔，防止触发限流
 _refresh_lock = threading.Lock()   # 进程内互斥锁：同一时间仅允许一个刷新任务
 _symbol_locks = {}
-
-
-def _daily_collection(stop):
-    """主站运行期间按北京时间采集。错过时点不追写，手动真实同步也会触发留档。"""
-    while not stop.is_set():
-        now = now_cn()
-        times = [now.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in ((14, 40), (15, 15))]
-        following = next((t for t in times if t > now), times[0] + timedelta(days=1))
-        if stop.wait((following - now).total_seconds()):
-            return
-        if following.weekday() >= 5 or now_cn().date() != following.date():
-            continue
-        try:
-            with engine.connect() as conn:
-                stocks = conn.execute(text("SELECT symbol, name, industry FROM stocks ORDER BY is_default DESC, symbol")).all()
-        except Exception:
-            logging.exception("未能读取每日复盘股票列表")
-            continue
-        for row in stocks:
-            if stop.wait(1):
-                return
-            if now_cn().date() != following.date() or (following.hour == 14 and now_cn().hour >= 15):
-                break
-            try:
-                if following.hour == 14:
-                    get_stock_sentiment(row.symbol, row.name, force_refresh=True)
-                else:
-                    with _symbol_locks.setdefault(row.symbol, threading.Lock()):
-                        sync_stock(row.symbol, market_symbol_for(row.symbol), row.name, row.industry,
-                                   allow_fallback=False, raise_errors=True, save_csv=False,
-                                   touch_viewed=False, require_today=True)
-            except Exception:
-                logging.exception("%s 每日复盘采集失败", row.symbol)
 
 
 @asynccontextmanager
@@ -72,14 +40,7 @@ async def lifespan(app):
         count = conn.execute(text("SELECT COUNT(*) FROM stocks")).scalar()
     if count == 0:
         seed_from_local_csvs()
-    register_existing(MODEL_PATH)
-    stop = threading.Event()
-    if engine.dialect.name == "mysql" and os.getenv("REVIEW_AUTO_COLLECT", "1") == "1":
-        threading.Thread(target=_daily_collection, args=(stop,), daemon=True, name="review-daily").start()
-    try:
-        yield
-    finally:
-        stop.set()
+    yield
 
 
 app = FastAPI(title="股票分析系统接口", version="1.0.0", lifespan=lifespan)
@@ -111,6 +72,30 @@ class StockUpdate(BaseModel):
 
 class WatchlistUpdate(BaseModel):
     is_default: bool
+
+
+class AgentLLMConfig(BaseModel):
+    """可选的用户自带模型配置（仅用于本次内存请求，不落库、不记录日志）。"""
+    provider: str | None = Field(None, max_length=20, description="服务商：zhipu / gemini / custom")
+    api_key: str | None = Field(None, max_length=300, description="用户自定义 API Key")
+    base_url: str | None = Field(None, max_length=300, description="自定义 OpenAI 兼容端点（仅 custom 生效）")
+    model: str | None = Field(None, max_length=100, description="模型名称")
+
+
+class AgentDiagnosisIn(BaseModel):
+    llm: AgentLLMConfig | None = Field(None, description="可选自定义模型配置，省略则走服务端默认智谱")
+
+
+class AgentHistoryItem(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1, max_length=2000)
+
+
+class AgentChatIn(BaseModel):
+    message: str = Field(..., min_length=1, max_length=500, description="用户提问内容")
+    symbol: str | None = Field(None, pattern=r"^[0-9]{6}$", description="可选：个股详情页传入 6 位股票代码")
+    history: list[AgentHistoryItem] = Field(default_factory=list, max_length=12, description="最近多轮对话历史")
+    llm: AgentLLMConfig | None = Field(None, description="可选自定义模型配置，不传则使用服务端默认智谱配置")
 
 
 def ok(data=None, message="success"):
@@ -520,6 +505,72 @@ def get_stock(
     return ok({"stock": row_to_dict(stock), "history": history[-days:]})
 
 
+@app.get("/api/agent/config", summary="获取 AI 助手支持的在线服务商与默认状态")
+def agent_config():
+    """返回智谱 AI、Google Gemini、自定义服务商清单及默认配置状态，不返回真实密钥。"""
+    return ok(get_public_config())
+
+
+@app.post("/api/agent/test", summary="测试大模型 API 连通性")
+def agent_test(cfg: AgentLLMConfig | None = None):
+    """发送极小 Token 测试请求验证当前选择的服务商与密钥是否可用。"""
+    try:
+        return ok(test_llm_connection(cfg.model_dump() if cfg else None))
+    except AgentConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except AgentUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/stocks/{symbol}/agent/diagnosis", summary="生成个股 AI 智能诊股摘要")
+def stock_agent_diagnosis(
+    symbol: str = Path(..., pattern=r"^[0-9]{6}$", description="6 位股票代码"),
+    body: AgentDiagnosisIn | None = None,
+):
+    """基于个股真实日线、11 项技术趋势模型、实时新闻情绪与大盘指数生成结构化诊股摘要。"""
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT symbol, name, industry, close, change_pct FROM stocks WHERE symbol = :symbol"),
+            {"symbol": symbol},
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="股票不存在")
+    try:
+        llm_cfg = body.llm.model_dump() if (body and body.llm) else None
+        return ok(diagnose_stock(row_to_dict(row), llm_cfg=llm_cfg))
+    except AgentConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except AgentUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/agent/chat", summary="全站通用 AI 侧边助手多轮问答")
+def agent_chat(body: AgentChatIn):
+    """首页模式自动调用大盘与自选看板工具，详情页传入 symbol 自动锁定个股工具链。"""
+    stock = None
+    if body.symbol:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT symbol, name, industry, close, change_pct FROM stocks WHERE symbol = :symbol"),
+                {"symbol": body.symbol},
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="股票不存在")
+        stock = row_to_dict(row)
+    try:
+        result = chat_with_agent(
+            message=body.message,
+            stock=stock,
+            history=[item.model_dump() for item in body.history],
+            llm_cfg=body.llm.model_dump() if body.llm else None,
+        )
+    except AgentConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except AgentUpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ok(result)
+
+
 @app.get("/api/market/indices")
 def market_indices(refresh: bool = Query(False, description="是否忽略 60 秒缓存强制刷新")):
     """获取大盘指数实时行情（上证指数、深证成指、创业板指、沪深300；60 秒内存缓存，异常自动回退）。"""
@@ -620,8 +671,6 @@ def delete_stock(
 
     return ok(deleted, message="删除成功")
 
-
-app.include_router(review_router)
 
 # 前端静态页面（必须挂载在所有 /api 路由之后）
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")

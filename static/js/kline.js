@@ -67,8 +67,8 @@ function createKlineChart(container, history, options = {}) {
 
   function draw() {
     const rect = stage.getBoundingClientRect();
-    const width = Math.max(280, Math.floor(rect.width));
-    const height = width < 560 ? 310 : 370;
+    const width = Math.max(220, Math.floor(rect.width));
+    const height = width < 560 ? 310 : Math.max(345, Math.min(620, window.innerHeight - 405));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     canvas.width = width * dpr;
@@ -307,6 +307,7 @@ function createKlineChart(container, history, options = {}) {
 
   const resizeObserver = new ResizeObserver(() => draw());
   resizeObserver.observe(stage);
+  window.addEventListener("resize", draw);
 
   const themeObserver = new MutationObserver(() => draw());
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -323,6 +324,7 @@ function createKlineChart(container, history, options = {}) {
       canvas.removeEventListener("pointerleave", handlePointerLeave);
       canvas.removeEventListener("click", handleClick);
       resizeObserver.disconnect();
+      window.removeEventListener("resize", draw);
       themeObserver.disconnect();
     },
   };

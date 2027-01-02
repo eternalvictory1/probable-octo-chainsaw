@@ -27,26 +27,29 @@ const state = {
   agentVersion: 0,
 };
 
-// 点击后才读取收盘快照。收起弹窗和切换 K 线周期都保留当前会话。
-const agentDialog = document.getElementById("agent-dialog");
+// 侧栏切换不销毁问答组件。问答始终使用最新已收盘快照，回顾只读选中日及之前的行情。
+const dock = document.getElementById("review-dock");
 const agentPanel = document.getElementById("agent");
 const agentLoading = document.getElementById("agent-loading");
 const agentRetry = document.getElementById("retry-agent");
+const dateSelect = document.getElementById("recap-date");
 
-function resetAgent() {
-  state.agentVersion++;
-  window.reviewChat?.reset();
-  agentPanel.hidden = true;
-  if (agentDialog.open) openAgent();
+function showDock(view) {
+  const chat = view === "chat";
+  dock.hidden = !view;
+  document.getElementById("workspace").classList.toggle("wide-chart", !view);
+  document.getElementById("open-agent").setAttribute("aria-expanded", String(Boolean(view)));
+  document.getElementById("chat-tab").setAttribute("aria-pressed", String(chat));
+  document.getElementById("recap-tab").setAttribute("aria-pressed", String(!chat));
+  document.getElementById("chat-pane").hidden = !chat;
+  document.getElementById("recap-pane").hidden = chat;
+  if (view === "recap") renderRecap();
 }
 
-async function openAgent() {
-  if (!agentDialog.open) agentDialog.showModal();
-  if (!agentPanel.hidden) {
-    document.getElementById("question").focus();
-    return;
-  }
+async function resetAgent() {
   const version = ++state.agentVersion;
+  window.reviewChat?.reset();
+  agentPanel.hidden = true;
   agentRetry.hidden = true;
   agentLoading.hidden = false;
   agentLoading.textContent = "正在核对最近收盘日和可用证据…";
@@ -59,7 +62,6 @@ async function openAgent() {
     window.reviewChat.open(data, "latest");
     agentPanel.hidden = false;
     agentLoading.hidden = true;
-    if (agentDialog.open) document.getElementById("question").focus();
   } catch (err) {
     if (version !== state.agentVersion) return;
     agentLoading.textContent = err.message;
@@ -67,9 +69,99 @@ async function openAgent() {
   }
 }
 
-document.getElementById("close-agent").onclick = () => agentDialog.close();
+document.getElementById("chat-tab").onclick = () => showDock("chat");
+document.getElementById("recap-tab").onclick = () => showDock("recap");
+document.getElementById("close-agent").onclick = () => {
+  showDock(null);
+  document.getElementById("open-agent").focus({ preventScroll: true });
+};
 agentRetry.onclick = resetAgent;
-document.getElementById("full-review").href = "/review/?symbol=" + encodeURIComponent(symbol);
+document.getElementById("full-review").href = "/review/?mode=latest&symbol=" + encodeURIComponent(symbol);
+
+function selectDay(date) {
+  state.selectedDate = date;
+  state.klineChart?.setSelectedDate(date);
+  const table = document.getElementById("detail-tbody");
+  if (state.view === "table" && table) {
+    for (const row of table.rows) row.classList.toggle("row-active", row.dataset.date === date);
+    centerSelectedRow();
+  }
+  renderRecap();
+}
+
+function centerSelectedRow() {
+  const row = document.querySelector("#detail-tbody .row-active");
+  if (!row) return;
+  const wrap = document.getElementById("view-table");
+  wrap.scrollTop += row.getBoundingClientRect().top - wrap.getBoundingClientRect().top - (wrap.clientHeight - row.offsetHeight) / 2;
+}
+
+dateSelect.onchange = () => selectDay(dateSelect.value);
+document.getElementById("day-prev").onclick = () => selectDay(state.history[dateSelect.selectedIndex - 1].trade_date);
+document.getElementById("day-next").onclick = () => selectDay(state.history[dateSelect.selectedIndex + 1].trade_date);
+document.getElementById("day-last").onclick = () => selectDay(state.history.at(-1).trade_date);
+
+function renderRecap() {
+  const panel = document.getElementById("recap-data");
+  const rows = state.history;
+  const index = state.selectedDate ? rows.findIndex(row => row.trade_date === state.selectedDate) : rows.length - 1;
+  const day = rows[index];
+  dateSelect.parentElement.hidden = !day;
+  if (!day) {
+    panel.textContent = "暂无可回顾的日线。";
+    return;
+  }
+  dateSelect.selectedIndex = index;
+  document.getElementById("day-prev").disabled = index === 0;
+  document.getElementById("day-next").disabled = index === rows.length - 1;
+  document.getElementById("day-last").disabled = index === rows.length - 1;
+  const prev = rows[index - 1];
+  const range = day.high - day.low;
+  const position = range > 0 ? (day.close - day.low) / range * 100 : null;
+  const amplitude = prev?.close > 0 ? (range / prev.close * 100).toFixed(2) + "%" : "—";
+  const volumeChange = prev?.volume > 0 ? (day.volume / prev.volume - 1) * 100 : null;
+  const price = value => value == null ? "—" : value.toFixed(2);
+  const metric = (label, value, tone = "") =>
+    `<div><dt>${label}</dt><dd class="${tone}">${escapeHtml(value)}</dd></div>`;
+  const body = day.close - day.open;
+  const trend = day.ma5 == null || day.ma10 == null ? "" :
+    day.ma5 > day.ma10 ? "5 日均线高于 10 日均线。" : day.ma5 < day.ma10 ? "5 日均线低于 10 日均线。" : "5 日均线和 10 日均线持平。";
+  panel.innerHTML = `
+    <div class="recap-title">${escapeHtml(state.stock.name)} · 当日收盘</div>
+    <div class="recap-price ${pctClass(day.change_pct)}">${price(day.close)} <span>${formatPct(day.change_pct)}</span></div>
+    <div class="range-track" aria-hidden="true"><i style="left:${position ?? 50}%"></i></div>
+    <div class="range-labels"><span>低 ${price(day.low)}</span><span>${position == null ? "全天同价" : "收盘位置 " + position.toFixed(0) + "%"}</span><span>高 ${price(day.high)}</span></div>
+    <dl class="recap-grid">
+      ${metric("开盘", price(day.open))}${metric("昨收", price(prev?.close))}
+      ${metric("最高", price(day.high), "up")}${metric("最低", price(day.low), "down")}
+      ${metric("成交量", formatVolume(day.volume))}${metric("振幅", amplitude)}
+      ${metric("MA5", price(day.ma5))}${metric("MA10", price(day.ma10))}
+    </dl>
+    <h3>量价解读</h3>
+    <p>收盘价${body === 0 ? "与开盘价持平" : (body > 0 ? "高于" : "低于") + "开盘价 " + price(Math.abs(body)) + " 元"}。${trend}</p>
+    ${volumeChange == null ? "" : `<p>成交量较上一交易日${volumeChange === 0 ? "持平" : (volumeChange > 0 ? "增加" : "减少") + Math.abs(volumeChange).toFixed(2) + "%"}。</p>`}
+    <small>按所选交易日的日线回顾，不含分时成交和五档委托。AI 问答使用最新收盘数据。</small>`;
+}
+
+function updateQuote() {
+  const day = state.history.at(-1);
+  const prev = state.history.at(-2);
+  const s = state.stock;
+  const price = document.getElementById("detail-price");
+  const pct = document.getElementById("detail-pct");
+  price.className = "detail-price " + pctClass(s.change_pct);
+  price.textContent = s.close.toFixed(2);
+  pct.className = pctClass(s.change_pct);
+  pct.textContent = formatPct(s.change_pct);
+  document.getElementById("detail-latest-date").textContent = day ? day.trade_date + " 收盘" : "暂无日线";
+  document.getElementById("quote-data").innerHTML = day ? [
+    ["开盘", day.open.toFixed(2)], ["最高", day.high.toFixed(2)], ["最低", day.low.toFixed(2)],
+    ["昨收", prev?.close.toFixed(2) ?? "—"], ["成交量", formatVolume(day.volume)]
+  ].map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("") : "";
+  dateSelect.replaceChildren(...state.history.map(row => new Option(row.trade_date, row.trade_date)));
+  if (!state.history.some(row => row.trade_date === state.selectedDate)) state.selectedDate = "";
+  renderRecap();
+}
 
 function formatVolume(value) {
   return (value / 1000000).toFixed(2) + " 万手";
@@ -332,7 +424,7 @@ function renderMarketPanel(stockCode) {
   panel.innerHTML = `
     <div class="panel-header market-header">
       <div class="market-title-group">
-        <h3>走势分析（最近 ${history.length} 个交易日）</h3>
+        <h3>${state.view === "kline" ? "日 K 线" : "日行情"}</h3>
         <div class="pill-group" role="group" aria-label="选择展示周期">${dayTabs}</div>
       </div>
       <div class="segmented" role="tablist" aria-label="切换 K 线图与交易明细">
@@ -342,7 +434,6 @@ function renderMarketPanel(stockCode) {
           data-view="table" role="tab" aria-selected="${state.view === "table"}">交易明细</button>
       </div>
     </div>
-    ${metricsHtml}
     <div id="view-kline" class="kline-wrap" ${state.view === "kline" ? "" : "hidden"}></div>
     <div id="view-table" class="table-wrap" ${state.view === "table" ? "" : "hidden"}>
       <table>
@@ -362,9 +453,10 @@ function renderMarketPanel(stockCode) {
         <tbody id="detail-tbody">${rows}</tbody>
       </table>
     </div>
+    ${metricsHtml}
     <div class="market-footnote">
       <span>${state.view === "kline"
-        ? "悬停查看十字准星行情 · 点击任意 K 线可直接切换到交易明细并定位当日"
+        ? "悬停查看行情 · 点击 K 线定位明细，打开盘口回顾后可直接选日"
         : "最新交易日排在最前 · 点击任意明细行可直接切回 K 线图并高亮该日"}</span>
       <span>单位：元 / 万手</span>
     </div>
@@ -375,8 +467,9 @@ function renderMarketPanel(stockCode) {
     btn.onclick = () => {
       const nextDays = Number(btn.dataset.days);
       if (nextDays === state.days) return;
-      state.days = nextDays;
-      loadDetail(stockCode, { reloadSentiment: false });
+      loadDetail(stockCode, { reloadSentiment: false, days: nextDays }).catch(err => {
+        document.getElementById("sync-notice").textContent = "读取日线失败：" + err.message;
+      });
     };
   });
 
@@ -395,20 +488,20 @@ function renderMarketPanel(stockCode) {
     state.klineChart = createKlineChart(klineBox, history, {
       selectedDate: state.selectedDate,
       onSelectDate(tradeDate) {
-        state.selectedDate = tradeDate;
+        selectDay(tradeDate);
+        if (!dock.hidden && !document.getElementById("recap-pane").hidden) return;
         state.view = "table";
         renderMarketPanel(stockCode);
-        const targetRow = panel.querySelector(`tr[data-date="${CSS.escape(tradeDate)}"]`);
-        if (targetRow) targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
       },
     });
   } else {
+    centerSelectedRow();
     const tbody = document.getElementById("detail-tbody");
     if (tbody) {
       tbody.onclick = (event) => {
         const row = event.target.closest("tr[data-date]");
         if (!row) return;
-        state.selectedDate = row.dataset.date;
+        selectDay(row.dataset.date);
         state.view = "kline";
         renderMarketPanel(stockCode);
       };
@@ -459,11 +552,18 @@ async function loadTrend(stockCode) {
   }
 }
 
-async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
+async function loadDetail(stockCode, { reloadSentiment = true, days = state.days } = {}) {
   const version = ++state.detailVersion;
-  const data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days: state.days });
+  let data;
+  try {
+    data = await request(`/api/stocks/${encodeURIComponent(stockCode)}`, { days });
+  } catch (err) {
+    if (version !== state.detailVersion) return;
+    throw err;
+  }
   if (version !== state.detailVersion) return;
 
+  state.days = days;
   state.stock = data.stock;
   state.history = data.history || [];
   const s = data.stock;
@@ -471,18 +571,7 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
 
   // 若骨架已渲染且仅切换周期或刷新日线，只局部刷新头卡片价格与走势面板，避免新闻闪烁
   if (!reloadSentiment && document.getElementById("market-panel")) {
-    const latestEl = document.getElementById("detail-latest-date");
-    const priceEl = document.getElementById("detail-price");
-    const pctEl = document.getElementById("detail-pct");
-    if (latestEl) latestEl.textContent = `数据更新至 ${state.history.length ? state.history[state.history.length - 1].trade_date : "-"}`;
-    if (priceEl) {
-      priceEl.className = `detail-price ${pctClass(s.change_pct)}`;
-      priceEl.textContent = s.close.toFixed(2);
-    }
-    if (pctEl) {
-      pctEl.className = `badge ${pctClass(s.change_pct)}`;
-      pctEl.textContent = formatPct(s.change_pct);
-    }
+    updateQuote();
     renderMarketPanel(stockCode);
     return;
   }
@@ -491,47 +580,54 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
   box.innerHTML = `
     <section class="detail-card">
       <div class="detail-title-group">
-        <h2>${escapeHtml(s.name)} <small>${escapeHtml(s.symbol)}</small></h2>
+        <h2>${escapeHtml(s.name)} <small>${escapeHtml(s.symbol)}</small>
+          <span class="tag">${escapeHtml(s.industry)}</span></h2>
         <div class="detail-meta">
-          <span class="tag">${escapeHtml(s.industry)}</span>
-          <span id="detail-latest-date">数据更新至 ${escapeHtml(state.history.length ? state.history[state.history.length - 1].trade_date : "-")}</span>
           <button type="button" id="toggle-watchlist" class="action-link detail-watch-btn"
             aria-pressed="${Boolean(s.is_default)}">${s.is_default ? "★ 已在自选" : "☆ 加入自选"}</button>
           <button type="button" id="sync-daily" class="action-link">刷新最新日线</button>
-          <button type="button" id="open-agent" class="action-link" aria-haspopup="dialog"
-            aria-controls="agent-dialog">AI 复盘</button>
+          <button type="button" id="open-agent" class="action-link" aria-expanded="true"
+            aria-controls="review-dock">AI 复盘</button>
         </div>
-        <div id="sync-notice" role="status"></div>
       </div>
-      <div class="detail-price-group">
-        <span class="detail-price-label">最新收盘价</span>
-        <div id="detail-price" class="detail-price ${pctClass(s.change_pct)}">${s.close.toFixed(2)}</div>
-        <span id="detail-pct" class="badge ${pctClass(s.change_pct)}">${formatPct(s.change_pct)}</span>
+      <div class="quote-strip">
+        <div><div class="price-line"><strong id="detail-price"></strong><b id="detail-pct"></b></div>
+          <span id="detail-latest-date"></span>
+        </div>
+        <dl id="quote-data"></dl>
       </div>
-    </section>
-
-    <section class="sentiment-kpi-grid" id="sentiment-kpis" aria-label="利好与利空情绪指数">
-      <div class="kpi-card"><span class="card-label">利好指数</span><strong class="muted-text">计算中…</strong></div>
-      <div class="kpi-card"><span class="card-label">利空指数</span><strong class="muted-text">计算中…</strong></div>
-      <div class="kpi-card"><span class="card-label">综合情绪指数</span><strong class="muted-text">读取实时资讯中…</strong></div>
-    </section>
-
-    <section class="panel trend-panel" id="trend-panel" aria-live="polite">
-      <h3>技术趋势参考</h3><div class="trend-factors">正在计算量价信号…</div>
+      <div id="sync-notice" role="status"></div>
     </section>
     <section class="panel market-panel" id="market-panel"></section>
+    <div id="insights">
+      <section class="panel trend-panel" id="trend-panel" aria-live="polite">
+        <h3>技术趋势参考</h3><div class="trend-factors">正在计算量价信号…</div>
+      </section>
 
-    <section class="panel news-panel" id="news-panel">
-      <div class="panel-header">
-        <h3>实时财经新闻</h3>
-        <span class="panel-meta">正在拉取公开财经资讯…</span>
-      </div>
-      <p class="empty">新闻加载中…</p>
-    </section>
+      <section class="sentiment-kpi-grid" id="sentiment-kpis" aria-label="利好与利空情绪指数">
+        <div class="kpi-card"><span class="card-label">利好指数</span><strong class="muted-text">计算中…</strong></div>
+        <div class="kpi-card"><span class="card-label">利空指数</span><strong class="muted-text">计算中…</strong></div>
+        <div class="kpi-card"><span class="card-label">综合情绪指数</span><strong class="muted-text">读取实时资讯中…</strong></div>
+      </section>
+
+      <section class="panel news-panel" id="news-panel">
+        <div class="panel-header">
+          <h3>实时财经新闻</h3>
+          <span class="panel-meta">正在拉取公开财经资讯…</span>
+        </div>
+        <p class="empty">新闻加载中…</p>
+      </section>
+    </div>
   `;
 
   const notice = document.getElementById("sync-notice");
-  document.getElementById("open-agent").onclick = openAgent;
+  updateQuote();
+  showDock("chat");
+  document.getElementById("open-agent").onclick = () => {
+    showDock("chat");
+    dock.scrollIntoView({ block: "nearest" });
+    if (!agentPanel.hidden) document.getElementById("question").focus({ preventScroll: true });
+  };
   const watchBtn = document.getElementById("toggle-watchlist");
   watchBtn.onclick = async () => {
     const next = watchBtn.getAttribute("aria-pressed") !== "true";
@@ -571,6 +667,7 @@ async function loadDetail(stockCode, { reloadSentiment = true } = {}) {
   };
 
   renderMarketPanel(stockCode);
+  resetAgent();
   loadTrend(stockCode);
   if (reloadSentiment) {
     loadSentiment(stockCode, false);

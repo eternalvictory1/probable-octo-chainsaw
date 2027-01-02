@@ -62,7 +62,12 @@ class AgentTests(unittest.TestCase):
         client = TestClient(main.app)
         self.addCleanup(client.close)
         self.assertIn('href="/review/"', client.get("/").text)
-        self.assertIn('id="agent-dialog"', client.get("/detail.html").text)
+        detail = client.get("/detail.html").text
+        self.assertNotIn("<dialog", detail)
+        for element in ("review-dock", "chat-pane", "recap-pane", "recap-date", "agent"):
+            self.assertIn(f'id="{element}"', detail)
+        self.assertIn('/review/agent.js', detail)
+        self.assertEqual(client.get("/css/detail.css").status_code, 200)
         self.assertIn('id="open-agent"', client.get("/js/detail.js").text)
         self.assertIn('/review/agent.js', client.get("/review/").text)
         for path in ("/review/agent.js", "/review/agent.css"):

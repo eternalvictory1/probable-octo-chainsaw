@@ -13,46 +13,76 @@
     })();
   </script>
   <link rel="stylesheet" href="/css/style.css">
-  <link rel="stylesheet" href="/review/agent.css?v=2">
+  <link rel="stylesheet" href="/review/agent.css?v=3">
+  <link rel="stylesheet" href="/css/detail.css">
 </head>
 <body>
   <header>
     <div class="header-inner">
       <div class="brand">
-        <img class="brand-mark brand-avatar" src="/img/kurumi-meme.jpg" alt="老实挣钱很枯燥吧">
-        <div>
-          <div class="brand-title-row">
-            <h1>个股深度详情</h1>
-            <span class="team-pill">老实挣钱很枯燥吧</span>
-          </div>
-          <p class="tip">历史日线行情、MA5 / MA10 移动平均线与实时财经新闻情绪分析</p>
-        </div>
+        <svg class="logo" aria-hidden="true" viewBox="0 0 36 36">
+          <rect width="36" height="36" rx="9" fill="currentColor"/>
+          <path d="M8 25v-5m7 5V15m7 10v-7m6 7V10" stroke="white" stroke-width="3" stroke-linecap="round"/>
+          <path d="m7 14 8-6 6 3 6-5" fill="none" stroke="#a8e8ff" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <h1>股票分析系统</h1><span>个股详情</span>
       </div>
       <div class="header-actions">
-        <a class="nav-link" href="/">← 返回列表</a>
+        <a class="nav-link" href="/">← 行情看板</a>
         <button id="btn-theme" class="theme-btn" type="button" aria-label="切换明暗主题">暗夜看盘</button>
       </div>
     </div>
   </header>
 
-  <main>
+  <main id="workspace">
     <div id="detail">
       <div class="panel"><p class="empty">详情加载中…</p></div>
     </div>
+    <aside id="review-dock" class="panel" aria-label="个股复盘" hidden>
+      <div class="dock-toolbar">
+        <div role="group" aria-label="复盘工具">
+          <button id="chat-tab" aria-controls="chat-pane" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3q0 8-8 9 8 1 8 9 1-8 8-9-7-1-8-9ZM19 2v6m-3-3h6m-2 11v4m-2-2h4"/></svg>AI 问答
+          </button>
+          <button id="recap-tab" aria-controls="recap-pane" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v4m0 8v4M12 2v3m0 8v4m7-9v3m0 7v4M3 8h4v8H3zM10 5h4v8h-4zM17 11h4v7h-4z"/></svg>盘口回顾
+          </button>
+        </div>
+        <button id="close-agent" aria-label="收起复盘栏" title="收起复盘栏">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m-8-11 3 3-3 3"/></svg>
+        </button>
+      </div>
+      <section id="chat-pane" aria-labelledby="chat-tab">
+        <p id="agent-loading" role="status"></p>
+        <section id="agent" hidden></section>
+        <button type="button" class="action-link" id="retry-agent" hidden>重新读取行情</button>
+      </section>
+      <section id="recap-pane" aria-labelledby="recap-tab" hidden>
+        <div class="date-nav">
+          <button id="day-prev" aria-label="上一个交易日">‹</button>
+          <select id="recap-date" aria-label="回顾交易日"></select>
+          <button id="day-next" aria-label="下一个交易日">›</button>
+          <button id="day-last">最新</button>
+        </div>
+        <div id="recap-data" aria-live="polite"></div>
+      </section>
+      <a id="full-review" href="/review/">完整复盘工作台 ↗</a>
+    </aside>
   </main>
 
-  <dialog id="agent-dialog" aria-labelledby="agent-title">
-    <div class="line">
-      <h2 id="agent-title">个股 AI 复盘</h2>
-      <button type="button" class="action-link" id="close-agent">关闭</button>
+  <template id="chat-intro">
+    <div class="welcome">
+      <svg viewBox="0 0 72 72" width="68" height="68" aria-hidden="true">
+        <defs><linearGradient id="bot" x2="0.8" y2="1"><stop stop-color="#77caff"/><stop offset="1" stop-color="#3956ee"/></linearGradient></defs>
+        <path d="M33 20V9" stroke="#6796fc" stroke-width="3"/><circle cx="33" cy="8" r="4" fill="#678afa"/>
+        <path d="M6 36Q6 16 33 16T60 36Q61 56 34 57L19 66l1-11Q6 51 6 36Z" fill="url(#bot)"/>
+        <rect x="13" y="26" width="40" height="21" rx="11" fill="white"/>
+        <path d="M23 35v4m19-4v4" stroke="#2647bb" stroke-width="4" stroke-linecap="round"/>
+        <path d="M60 5q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9" fill="#ffb436"/>
+      </svg>
+      <div><strong>你好，我是复盘助手</strong><span>想了解这只股票的哪些表现？</span></div>
     </div>
-    <p id="agent-loading" role="status"></p>
-    <section id="agent" hidden></section>
-    <div class="line">
-      <a id="full-review" href="/review/">打开完整复盘工作台 →</a>
-      <button type="button" class="action-link" id="retry-agent" hidden>重新读取行情</button>
-    </div>
-  </dialog>
+  </template>
 
   <footer class="site-footer">
     <div class="footer-inner">
@@ -62,8 +92,8 @@
   </footer>
 
   <script src="/js/api.js"></script>
-  <script src="/js/kline.js"></script>
-  <script src="/review/agent.js?v=4"></script>
-  <script src="/js/detail.js?v=4"></script>
+  <script src="/js/kline.js?v=2"></script>
+  <script src="/review/agent.js?v=5"></script>
+  <script src="/js/detail.js?v=5"></script>
 </body>
 </html>

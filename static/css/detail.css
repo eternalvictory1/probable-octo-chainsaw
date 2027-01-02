@@ -1,0 +1,208 @@
+/* 个股工作区。复用主站主题，盘口与聊天独立滚动。 */
+body { --radius: 10px; --shadow-md: var(--shadow-sm); font-variant-numeric: tabular-nums; }
+header { background: var(--surface); color: var(--text); border-bottom: 1px solid var(--border); box-shadow: none; }
+.header-inner, .footer-inner, #workspace { max-width: 2000px; padding: 0 16px; }
+.header-inner { height: 60px; gap: 8px; flex-wrap: nowrap; }
+.brand { gap: 10px; }
+.logo { width: 32px; color: var(--accent); }
+.brand h1 { font-size: 18px; }
+.brand span { padding-left: 14px; border-left: 1px solid var(--border); font-size: 14px; color: var(--text-secondary); }
+.nav-link, .theme-btn { color: var(--text-secondary); border-color: var(--border); font-family: inherit; }
+.nav-link:hover, .theme-btn:hover { background: var(--surface-hover); }
+#workspace {
+  margin: 12px auto 28px;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) clamp(352px, 28vw, 460px);
+  gap: 12px;
+  align-content: start;
+}
+#workspace.wide-chart { grid-template-columns: minmax(0,1fr); }
+#detail { display: contents; }
+#detail > * { min-width: 0; grid-column: 1; }
+#workspace [hidden] { display: none !important; }
+#workspace button { font-family: inherit; }
+#workspace button:focus-visible, #workspace a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.detail-card { display: block; padding: 14px 20px; margin: 0; }
+.detail-title-group, .quote-strip, .price-line, #quote-data { display: flex; align-items: center; }
+.detail-title-group { justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.detail-title-group h2 { margin: 0; font-size: 22px; }
+.detail-title-group small { border: 0; background: none; padding: 0; font-size: 15px; font-weight: 500; }
+.detail-meta { gap: 7px; }
+.detail-meta .action-link { border: 1px solid var(--border); color: var(--text-secondary); background: var(--surface); padding: 6px 11px; }
+.detail-meta .action-link:hover, .detail-meta .detail-watch-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+#open-agent { background: var(--accent); border-color: transparent; color: white; }
+#open-agent:hover { background: var(--accent-hover); }
+.quote-strip { gap: 5%; margin-top: 12px; }
+.price-line { gap: 10px; align-items: baseline; }
+.detail-price { font-size: 34px; letter-spacing: -.6px; }
+#detail-latest-date, dt { color: var(--text-muted); font-size: 12px; }
+#quote-data { flex: 1; margin: 0; padding-left: 5%; border-left: 1px solid var(--border); justify-content: space-between; gap: 8px; }
+dd { margin: 5px 0 0; font-size: 16px; font-weight: 600; }
+#quote-data div:nth-child(2) dd { color: var(--up); }
+#quote-data div:nth-child(3) dd { color: var(--down); }
+.market-panel { margin: 0; }
+.market-header { padding: 9px 18px; }
+.market-title-group { gap: 22px; }
+.market-title-group .pill-btn { border: 0; background: transparent; font-size: 14px; border-radius: 6px; }
+.market-title-group .pill-btn.active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.range-metrics { border-top: 1px solid var(--border-subtle); }
+.metric-item { flex-direction: row; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.metric-item strong { font-size: 14px; }
+.market-footnote { border: 0; }
+#view-table { max-height: clamp(420px, 58vh, 690px); }
+#view-table thead { position: sticky; top: 0; z-index: 1; }
+#view-table th, #view-table td { padding: 11px 12px; }
+#insights > section { margin-bottom: 12px; }
+#insights .sentiment-kpi-grid { gap: 12px; }
+
+/* 问答侧栏 */
+#review-dock {
+  --ink: var(--text); --muted: var(--text-muted); --edge: var(--border); --tint: var(--accent-soft);
+  grid-column: 2; grid-row: 1 / 4;
+  position: sticky; top: 12px; align-self: start;
+  display: flex; flex-direction: column;
+  height: clamp(560px, calc(100dvh - 85px), 1040px);
+  min-width: 0; font-size: 14px; line-height: 1.6;
+}
+#review-dock button { cursor: pointer; border: 0; background: none; color: var(--text-secondary); font-size: 14px; }
+#review-dock button:hover, #review-dock button[aria-pressed="true"] { color: var(--accent); }
+#review-dock button:disabled { opacity: .45; cursor: default; }
+.dock-toolbar, .dock-toolbar > div, .dock-toolbar button, #agent .line, #agent form, .date-nav {
+  display: flex; align-items: center; gap: 8px;
+}
+.dock-toolbar, #agent .line { justify-content: space-between; }
+.dock-toolbar { padding: 0 14px 0 18px; border-bottom: 1px solid var(--edge); }
+.dock-toolbar > div { gap: 22px; }
+#review-dock .dock-toolbar button { height: 52px; font-weight: 600; font-size: 15px; padding: 0 1px; position: relative; }
+.dock-toolbar button[aria-pressed="true"]::after {
+  position: absolute; content: ""; inset: auto 0 -1px; height: 3px; background: var(--accent); border-radius: 3px;
+}
+.dock-toolbar svg { width: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#chat-pane, #agent, #recap-pane { flex: 1; min-height: 0; }
+#chat-pane, #agent { display: flex; flex-direction: column; }
+#chat-pane, #recap-pane { padding: 0 18px; }
+#chat-pane { background: linear-gradient(var(--accent-soft), transparent 180px); }
+#agent { border: 0; padding: 12px 0; }
+#agent h3, #agent small, #recap-pane small { color: var(--muted); font-size: 12px; font-weight: 400; margin: 0; }
+#agent .line { flex-wrap: wrap; }
+#agent h3 { display: flex; align-items: center; gap: 6px; }
+#agent h3::before { content: ""; width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+#review-dock #agent .line button, #review-dock #retry-agent { height: 30px; font-size: 13px; padding: 0 9px; border-radius: 6px; color: var(--accent); background: var(--tint); }
+#clearChat::before { content: "＋ "; }
+#chatScope { padding-block: 5px; }
+#agent .chat-start { flex: 1; overflow: auto; padding: 0 1px; }
+.welcome { display: flex; align-items: center; gap: 12px; margin: clamp(20px, 5vh, 62px) 0 24px; }
+.welcome strong { display: block; font-size: 19px; margin-bottom: 3px; }
+.welcome span { color: var(--text-secondary); font-size: 13px; }
+#agent-suggestions { display: grid; gap: 10px; margin: 0; }
+#review-dock #agent-suggestions button {
+  display: flex; align-items: center; text-align: left; gap: 12px;
+  border-radius: 9px; border: 1px solid var(--edge); height: 49px; padding: 0 14px; color: var(--text); background: var(--surface);
+}
+#agent-suggestions button::before {
+  content: ""; width: 7px; height: 7px; border: 2px solid var(--accent); transform: rotate(45deg); border-radius: 3px;
+}
+#agent-suggestions button:nth-child(2)::before { border-color: #8b5cf6; }
+#agent-suggestions button:nth-child(3)::before { border-color: #eaa227; }
+#agent-suggestions button:nth-child(4)::before { border-color: #19a58c; }
+#agent-suggestions button::after { content: "›"; font-size: 19px; color: var(--muted); margin-left: auto; }
+#review-dock #agent-suggestions button:hover { background: var(--tint); border-color: var(--accent); color: var(--accent); }
+#conversation:empty, #conversation:empty ~ form .shortcuts,
+#agent:has(.shortcuts[aria-expanded="true"]) #conversation,
+#agent:has(.shortcuts[aria-expanded="false"]) #conversation:not(:empty) + .chat-start { display: none; }
+#review-dock .shortcuts { position: absolute; left: 12px; bottom: 10px; height: 33px; padding: 0; font-size: 13px; color: var(--accent); }
+#review-dock .shortcuts::after { content: " ⌃"; }
+#review-dock .shortcuts[aria-expanded="true"]::after { content: " ⌄"; }
+#conversation { flex: 1; min-height: 0; max-height: none; overscroll-behavior: contain; padding: 0 4px; scrollbar-width: thin; }
+#conversation .response { line-height: 1.75; }
+#agent form {
+  position: relative; flex-shrink: 0; padding: 12px 12px 10px; margin-top: 14px; flex-direction: column;
+  border: 1px solid var(--edge); border-radius: 14px; background: var(--surface-subtle); box-shadow: var(--shadow-sm);
+}
+#agent form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+#agent textarea { resize: none; width: 100%; border: none; padding: 0; outline: 0; background: transparent; line-height: 1.6; }
+#agent textarea::placeholder { color: var(--muted); font-size: 13px; }
+#review-dock #send { align-self: flex-end; background: var(--accent); border-radius: 8px; height: 33px; color: white; padding: 0 17px; }
+#review-dock #send:hover { background: var(--accent-hover); }
+#chatStatus:empty { display: none; }
+#agent #chatStatus { margin-top: 8px; }
+#agent-loading { margin: 36px 0 14px; color: var(--muted); }
+#full-review { display: block; text-align: center; text-decoration: none; color: var(--text-secondary); padding: 10px; font-size: 13px; border-top: 1px solid var(--edge); }
+#full-review:hover { color: var(--accent); background: var(--surface-hover); }
+
+/* 日线盘口 */
+#recap-pane { overflow: auto; scrollbar-width: thin; }
+.date-nav { margin: 18px 0; gap: 6px; }
+.date-nav select, #review-dock .date-nav button { border: 1px solid var(--border); border-radius: 6px; height: 34px; background: var(--surface-subtle); color: var(--text); padding: 0 9px; }
+.date-nav select { flex: 1; min-width: 0; text-align: center; font-size: 14px; }
+#review-dock .date-nav button { color: var(--accent); min-width: 34px; }
+#review-dock .date-nav button:not(:last-child) { font-size: 22px; }
+.recap-title { color: var(--text-secondary); }
+.recap-price { font-size: 32px; font-weight: 700; }
+.recap-price span { font-size: 17px; }
+.range-track { position: relative; height: 6px; border-radius: 4px; background: linear-gradient(90deg, var(--down), var(--border), var(--up)); margin: 16px 4px 10px; }
+.range-track i { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 13px; height: 13px; background: var(--surface); border: 3px solid var(--text); border-radius: 50%; }
+.range-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+.recap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; padding: 20px 0; border-block: 1px solid var(--border); margin: 22px 0; }
+.recap-grid div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.recap-grid dd { margin: 0; font-size: 14px; }
+#recap-data h3 { font-size: 15px; margin: 0; }
+#recap-data p { margin: 8px 0; }
+#recap-data small { display: block; padding: 10px 0 16px; }
+
+@media (max-width: 1120px) {
+  .quote-strip { gap: 18px; }
+  #quote-data { padding-left: 16px; }
+  #quote-data dd { font-size: 14px; }
+  .detail-price { font-size: 29px; }
+  .metric-item { flex-direction: column; gap: 3px; }
+  #insights .kpi-card { padding: 12px; }
+  .kpi-top { flex-wrap: wrap; }
+}
+@media (max-width: 960px) {
+  #workspace { grid-template-columns: minmax(0,1fr); }
+  #review-dock { position: static; grid-column: 1; grid-row: 3; height: clamp(612px, 80svh, 700px); }
+  #workspace:not(.wide-chart) #insights { grid-row: 4; }
+  .welcome { margin: 16px 0; }
+  #agent-suggestions { gap: 7px; }
+  #review-dock #agent-suggestions button { height: 42px; }
+}
+@media (max-width: 680px) {
+  .header-inner, #workspace { padding: 0 8px; }
+  .header-inner { height: 52px; }
+  .brand span, .logo { display: none; }
+  .brand h1 { font-size: 16px; }
+  .header-actions { gap: 4px; }
+  .nav-link, .theme-btn { padding: 6px; font-size: 12px; }
+  #workspace { margin-top: 8px; gap: 8px; }
+  .detail-card, .market-header { padding: 10px 12px; }
+  .detail-title-group { gap: 8px; }
+  .detail-title-group h2 { font-size: 20px; }
+  .detail-meta .action-link { font-size: 12px; padding: 5px 8px; }
+  .quote-strip { display: block; }
+  .quote-strip > div { display: flex; align-items: center; justify-content: space-between; }
+  #quote-data { border: 0; padding: 0; gap: 4px; flex-wrap: wrap; margin-top: 10px; }
+  #quote-data dd { font-size: 12px; }
+  .market-title-group h3 { display: none; }
+  .market-title-group .pill-btn, .seg-btn { padding: 5px 7px; font-size: 12px; }
+  .market-header, .pill-group { gap: 4px; }
+  .kline-wrap { padding: 8px; }
+  .range-metrics { padding: 10px; }
+  .metric-item { flex-direction: row; gap: 5px; }
+  .metric-item strong { font-size: 12px; }
+  .market-footnote { display: none; }
+  .news-panel .panel-header { flex-wrap: wrap; }
+  #chat-pane, #recap-pane { padding: 0 12px; }
+  #agent textarea { font-size: 16px; }
+}
+@media (max-height: 755px) {
+  .welcome { margin: 8px 0 12px; }
+  .welcome svg { width: 48px; height: 48px; }
+  .welcome strong { font-size: 16px; }
+  #agent-suggestions { gap: 6px; }
+  #review-dock #agent-suggestions button { height: 39px; }
+  #agent form { margin-top: 8px; padding-top: 8px; }
+}
+@media (max-height: 610px) {
+  #review-dock { position: static; }
+}

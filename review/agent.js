@@ -26,11 +26,34 @@ window.reviewChat = (() => {
   }
   const log = byId("conversation"), box = byId("question"), status = byId("chatStatus");
   const quick = byId("agent-suggestions");
+  const intro = byId("chat-intro");
+  let shortcuts;
+  if (intro) {
+    const start = document.createElement("div");
+    start.className = "chat-start";
+    log.after(start);
+    start.append(intro.content.cloneNode(true), quick);
+    byId("agent").querySelector("h3").textContent = "本地 Qwen2.5 · 3B";
+    box.placeholder = "输入问题，Enter 发送，Shift + Enter 换行";
+    shortcuts = add(byId("ask"), "button", "常用提问", "shortcuts");
+    shortcuts.type = "button";
+    shortcuts.setAttribute("aria-controls", quick.id);
+    shortcuts.onclick = () => {
+      const expanded = shortcuts.getAttribute("aria-expanded") !== "true";
+      shortcuts.setAttribute("aria-expanded", String(expanded));
+      shortcuts.textContent = expanded ? "返回对话" : "常用提问";
+    };
+  }
   const tools = {quote:"行情", indicators:"技术指标", trend:"技术预测", sentiment:"新闻情绪",
     events:"新闻原文", backtest:"历史回测", compare:"交叉分析"};
   let scope, session, turn, active;
   function busy(value) {
     byId("send").disabled = value;
+    if (shortcuts) {
+      shortcuts.disabled = value;
+      shortcuts.setAttribute("aria-expanded", "false");
+      shortcuts.textContent = "常用提问";
+    }
     for (const button of quick.children) button.disabled = value;
     log.setAttribute("aria-busy", String(value));
   }
@@ -51,6 +74,7 @@ window.reviewChat = (() => {
     const news = live ? "资讯截至 " + data.analysis_at.slice(0,16).replace("T"," ") + "，可含盘后新闻" : "仅收盘前新闻";
     byId("chatScope").textContent = (live ? "最新分析" : "历史复盘") + " · " + data.name + " · " +
       data.as_of + " 收盘 · " + (data.sentiment.total ? news : "暂无符合时间要求的新闻");
+    if (intro) box.setAttribute("aria-label", "向复盘助手提问 · " + data.name);
     const indicators = data.market?.rsi_6 != null;
     byId("ask-technical").textContent = indicators && (!data.technical.available || !data.sentiment.total) ?
       "均线和 RSI 怎么看？" : "技术面和消息面一致吗？";
